@@ -10,7 +10,7 @@ import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Pandoc, blockQuote, bulletList, doc, emph, emptyCaption, figure, header, horizontalRule, image, note, orderedList, para, plain, simpleCaption, str, strong)
+import Text.Pandoc.Builder as Pandoc (Block (Para), Inline (Str, Strong), Pandoc, blockQuote, bulletList, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, note, orderedList, para, plain, simpleCaption, str, strong)
 import Text.Pandoc.Class (runIO)
 
 tests :: IO TestTree
@@ -56,6 +56,16 @@ spec = do
               Automerge.textSpan " mid ",
               Automerge.emphasisTextSpan "emph",
               Automerge.textSpan " after"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes adjacent text with the same marks as one text span" $ do
+      let input = Pandoc.doc $ Pandoc.fromList [Pandoc.Para [Pandoc.Strong [Pandoc.Str "a"], Pandoc.Strong [Pandoc.Str "b"]]]
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.strongTextSpan "ab"
             ]
 
       assertWritesSpans input expected

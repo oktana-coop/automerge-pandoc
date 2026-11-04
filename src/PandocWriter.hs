@@ -161,8 +161,11 @@ mergeSameMarkSpans = foldr mergeOrAppendAdjacent []
     -- We only merge if the adjacent spans are **text** spans and they have the same marks.
     mergeOrAppendAdjacent (TextSpan xTextSpan) (TextSpan firstOrRestTextSpan : rest)
       | marks xTextSpan == marks firstOrRestTextSpan =
-          TextSpan (xTextSpan <> firstOrRestTextSpan) : rest
+          TextSpan (joinSameMarkTextSpans xTextSpan firstOrRestTextSpan) : rest
     mergeOrAppendAdjacent x rest = x : rest
+
+    joinSameMarkTextSpans :: Automerge.TextSpan -> Automerge.TextSpan -> Automerge.TextSpan
+    joinSameMarkTextSpans textSpan1 textSpan2 = AutomergeText (value textSpan1 <> value textSpan2) (marks textSpan1)
 
 extractTextFromInline :: Pandoc.Inline -> T.Text
 extractTextFromInline (Pandoc.Str s) = s
@@ -195,6 +198,6 @@ addMark :: Automerge.Mark -> [Automerge.Span] -> [Automerge.Span]
 addMark mark spans = fmap (addMarkToSpan mark) spans
   where
     addMarkToSpan :: Automerge.Mark -> Automerge.Span -> Automerge.Span
-    addMarkToSpan m (Automerge.TextSpan textSpan) = Automerge.TextSpan $ AutomergeText T.empty [m] <> textSpan
+    addMarkToSpan m (Automerge.TextSpan textSpan) = Automerge.TextSpan textSpan {marks = m : marks textSpan}
     -- Leave non-text spans (like note refs) unchanged
     addMarkToSpan _ otherSpan = otherSpan
