@@ -227,6 +227,19 @@ spec = do
 
       assertWritesSpans input expected
 
+    it "writes formatted alt text as plain text" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.para $
+                Pandoc.image "image.png" "" (Pandoc.str "An " <> Pandoc.emph (Pandoc.str "important") <> Pandoc.str " image")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.imageSpan [A.ParagraphType] "image.png" Nothing (Just "An important image")
+            ]
+
+      assertWritesSpans input expected
+
   describe "Figures" $ do
     it "writes a figure with no caption" $ do
       let input =

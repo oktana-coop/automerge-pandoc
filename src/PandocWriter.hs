@@ -6,6 +6,7 @@ import qualified Data.Text as T
 import Text.Pandoc (WriterOptions)
 import Text.Pandoc.Class (PandocMonad)
 import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Pandoc (Pandoc), QuoteType (..))
+import Text.Pandoc.Shared (stringify)
 
 data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption deriving (Show, Eq)
 
@@ -197,14 +198,12 @@ inlineToTextSpan inline = case inline of
   -- TODO: Handle other inline elements
   _ -> []
 
+-- Alt text is plain text, so formatted alt text is flattened.
 buildAutomergeImage :: T.Text -> T.Text -> [Pandoc.Inline] -> Automerge.Image
 buildAutomergeImage imgUrl imgTtl altInlines =
-  Automerge.Image imgUrl (textToMaybe imgTtl) (textToMaybe (extractTextFromInlines altInlines))
+  Automerge.Image imgUrl (textToMaybe imgTtl) (textToMaybe (stringify altInlines))
   where
     textToMaybe t = if T.null t then Nothing else Just t
-
-extractTextFromInlines :: [Pandoc.Inline] -> T.Text
-extractTextFromInlines = foldMap extractTextFromInline
 
 addMark :: Automerge.Mark -> [Automerge.Span] -> [Automerge.Span]
 addMark mark spans = fmap (addMarkToSpan mark) spans
