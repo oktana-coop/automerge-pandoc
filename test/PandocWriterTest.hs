@@ -10,7 +10,7 @@ import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (Para), Inline (Str, Strong), Pandoc, blockQuote, bulletList, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, note, orderedList, para, plain, simpleCaption, str, strong)
+import Text.Pandoc.Builder as Pandoc (Block (Para), Inline (Str, Strong), Pandoc, blockQuote, bulletList, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, note, orderedList, para, plain, simpleCaption, singleQuoted, str, strong)
 import Text.Pandoc.Class (runIO)
 
 tests :: IO TestTree
@@ -101,6 +101,23 @@ spec = do
               Automerge.textSpan "Outer 1",
               Automerge.orderedListItemSpan [A.OrderedListItemType],
               Automerge.textSpan "Inner 1.1"
+            ]
+
+      assertWritesSpans input expected
+
+  describe "Quotes" $ do
+    it "writes quoted text with its quotation marks" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.para $
+                Pandoc.str "Say "
+                  <> Pandoc.doubleQuoted (Pandoc.str "hi")
+                  <> Pandoc.str " and "
+                  <> Pandoc.singleQuoted (Pandoc.str "bye")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpan "Say \8220hi\8221 and \8216bye\8217"
             ]
 
       assertWritesSpans input expected

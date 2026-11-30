@@ -5,7 +5,7 @@ import Control.Monad.State (State, get, modify, runState)
 import qualified Data.Text as T
 import Text.Pandoc (WriterOptions)
 import Text.Pandoc.Class (PandocMonad)
-import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Pandoc (Pandoc))
+import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Pandoc (Pandoc), QuoteType (..))
 
 data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption deriving (Show, Eq)
 
@@ -151,7 +151,19 @@ inlineToAutomergeSpans parents inline = case inline of
     return $ addMark (Automerge.LinkMark $ Automerge.Link {url = linkUrl, linkTitle = linkTtl}) wrappedSpans
   Pandoc.Image _ altInlines (imgUrl, imgTtl) ->
     return [Automerge.BlockSpan $ AutomergeBlock (ImageMarker $ buildAutomergeImage imgUrl imgTtl altInlines) parents True]
+  -- The quotation marks are written as text.
+  Pandoc.Quoted quoteType inlines -> do
+    quotedSpans <- inlinesToAutomergeSpans parents inlines
+    let (openingMark, closingMark) = quotationMarks quoteType
+    return (textSpan openingMark : quotedSpans ++ [textSpan closingMark])
   _ -> return $ Automerge.TextSpan <$> inlineToTextSpan inline
+  where
+    textSpan :: T.Text -> Automerge.Span
+    textSpan text = Automerge.TextSpan $ AutomergeText text []
+
+quotationMarks :: Pandoc.QuoteType -> (T.Text, T.Text)
+quotationMarks Pandoc.SingleQuote = (T.pack "\8216", T.pack "\8217") -- ‘ ’
+quotationMarks Pandoc.DoubleQuote = (T.pack "\8220", T.pack "\8221") -- “ ”
 
 mergeSameMarkSpans :: [Automerge.Span] -> [Automerge.Span]
 mergeSameMarkSpans = foldr mergeOrAppendAdjacent []
