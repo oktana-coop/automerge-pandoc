@@ -271,7 +271,7 @@ instance ToJSON Span where
           "value"
             .= object
               [ "isEmbed" .= embed,
-                "parents" .= ([] :: [T.Text]),
+                "parents" .= parents,
                 "type" .= T.pack "blockquote",
                 "attrs" .= toJSON (KM.empty :: KM.KeyMap T.Text)
               ]

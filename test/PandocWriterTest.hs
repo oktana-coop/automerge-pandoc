@@ -123,6 +123,23 @@ spec = do
 
       assertWritesSpans input expected
 
+    it "writes a blockquote in a list item with the item as its parent" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.bulletList
+                [Pandoc.para (Pandoc.str "Item") <> Pandoc.blockQuote (Pandoc.para (Pandoc.str "Quoted"))]
+
+          expected =
+            [ Automerge.unorderedListItemSpan [],
+              Automerge.paragraphSpan [A.UnorderedListItemType],
+              Automerge.textSpan "Item",
+              Automerge.blockQuoteSpan [A.UnorderedListItemType],
+              Automerge.paragraphSpan [A.UnorderedListItemType, A.BlockQuoteType],
+              Automerge.textSpan "Quoted"
+            ]
+
+      assertWritesSpans input expected
+
   describe "HorizontalRule" $ do
     it "writes a horizontal rule between paragraphs" $ do
       let input =
