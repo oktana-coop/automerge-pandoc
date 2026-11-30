@@ -1,6 +1,7 @@
 module PandocWriter (writeAutomerge) where
 
 import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (..), CodeBlockLanguage (..), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), toJSONText)
+import Control.Monad (zipWithM)
 import Control.Monad.State (State, get, modify, runState)
 import Control.Monad.Writer (WriterT, runWriterT, tell)
 import qualified Data.Text as T
@@ -44,11 +45,18 @@ writeAutomerge _ (Pandoc.Pandoc _ blocks) = do
     toLogMessage (UnrepresentableInline inline) = InlineNotRendered inline
 
 blocksToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Block] -> UnrepresentableWriter NotesState [Automerge.Span]
-blocksToAutomergeSpans parentBlockTypes blocks = fmap concat (perBlockSpans blocks)
+blocksToAutomergeSpans parentBlockTypes blocks = concat <$> zipWithM blockSpans (Nothing : map Just blocks) blocks
   where
-    -- Convert each block into a list of spans (per block), inside the State monad.
-    perBlockSpans :: [Pandoc.Block] -> UnrepresentableWriter NotesState [[Automerge.Span]]
-    perBlockSpans = mapM (blockToAutomergeSpans parentBlockTypes)
+    blockSpans :: Maybe Pandoc.Block -> Pandoc.Block -> UnrepresentableWriter NotesState [Automerge.Span]
+    -- Automerge's rich text infers lists from their items, so a list right after one of the same kind
+    -- is unrepresentable: the two would read back as one.
+    blockSpans (Just previousBlock) block | isListOfSameKind previousBlock block = unrepresentableBlock block
+    blockSpans _ block = blockToAutomergeSpans parentBlockTypes block
+
+    isListOfSameKind :: Pandoc.Block -> Pandoc.Block -> Bool
+    isListOfSameKind (Pandoc.BulletList _) (Pandoc.BulletList _) = True
+    isListOfSameKind (Pandoc.OrderedList _ _) (Pandoc.OrderedList _ _) = True
+    isListOfSameKind _ _ = False
 
 blockToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Block -> UnrepresentableWriter NotesState [Automerge.Span]
 blockToAutomergeSpans parentBlockTypes block = case block of
@@ -71,8 +79,11 @@ blockToAutomergeSpans parentBlockTypes block = case block of
       ]
   Pandoc.BulletList items ->
     concat <$> mapM (containerBlockToAutomergeSpans parentBlockTypes BulletListItem) items
-  Pandoc.OrderedList _ items ->
-    concat <$> mapM (containerBlockToAutomergeSpans parentBlockTypes OrderedListItem) items
+  Pandoc.OrderedList (start, _, _) items
+    -- Automerge's rich text infers lists from their items, so an ordered list that doesn't start at 1
+    -- is unrepresentable: it would read back starting at 1.
+    | start /= 1 -> unrepresentableBlock block
+    | otherwise -> concat <$> mapM (containerBlockToAutomergeSpans parentBlockTypes OrderedListItem) items
   Pandoc.BlockQuote blocks ->
     containerBlockToAutomergeSpans parentBlockTypes PandocWriter.BlockQuote blocks
   Pandoc.HorizontalRule -> return [Automerge.BlockSpan $ AutomergeBlock HorizontalRuleMarker parentBlockTypes False]
@@ -104,7 +115,7 @@ containerBlockToAutomergeSpans :: [Automerge.BlockType] -> ContainerBlockType ->
 containerBlockToAutomergeSpans parents itemType children = do
   let containerSpan = containerBlockToSpan parents itemType
       childParentTypes = parents <> [toAutomergeBlockType itemType]
-  childSpans <- fmap concat $ mapM (blockToAutomergeSpans childParentTypes) children
+  childSpans <- blocksToAutomergeSpans childParentTypes children
   return (containerSpan : childSpans)
 
 containerBlockToSpan :: [Automerge.BlockType] -> ContainerBlockType -> Automerge.Span

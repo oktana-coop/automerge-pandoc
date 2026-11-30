@@ -10,7 +10,9 @@ CLI tool that converts [Automerge rich text](https://automerge.org/docs/referenc
 
 Like Pandoc's writers, the conversion to Automerge spans leaves out the content the spans can't hold, and reports each block or inline it leaves out with a `BlockNotRendered` or `InlineNotRendered` log message:
 
-- blocks like tables, line blocks, definition lists, divs and raw blocks, and inlines like strikeout, math, citations, spans and raw inlines.
+- blocks like tables, line blocks, definition lists, divs and raw blocks, and inlines like strikeout, math, citations, spans and raw inlines;
+- ordered lists that don't start at 1;
+- a list that directly follows a list of the same kind, since its items would be read back as part of that list.
 
 An image's alt text is written as plain text.
 

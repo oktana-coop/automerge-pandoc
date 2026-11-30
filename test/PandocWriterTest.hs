@@ -10,7 +10,7 @@ import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (Div, Para, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), MathType (InlineMath), Pandoc, blockQuote, bulletList, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, math, note, orderedList, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, math, note, orderedList, orderedListWith, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
 import Text.Pandoc.Class (getLog, runPure)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
@@ -105,6 +105,31 @@ spec = do
             ]
 
       assertWritesSpans input expected
+
+    it "leaves out and reports an ordered list that doesn't start at 1" $ do
+      let input = Pandoc.doc $ Pandoc.orderedListWith (3, Pandoc.DefaultStyle, Pandoc.DefaultDelim) [Pandoc.plain (Pandoc.str "Third")]
+
+          reported = [BlockNotRendered (Pandoc.OrderedList (3, Pandoc.DefaultStyle, Pandoc.DefaultDelim) [[Pandoc.Plain [Pandoc.Str "Third"]]])]
+
+      assertWritesSpansAndReports input [] reported
+
+    it "leaves out and reports a list that directly follows a list of the same kind" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.bulletList [Pandoc.plain (Pandoc.str "One")]
+                <> Pandoc.bulletList [Pandoc.plain (Pandoc.str "Two")]
+                <> Pandoc.orderedList [Pandoc.plain (Pandoc.str "Three")]
+
+          expected =
+            [ Automerge.unorderedListItemSpan [],
+              Automerge.textSpan "One",
+              Automerge.orderedListItemSpan [],
+              Automerge.textSpan "Three"
+            ]
+
+          reported = [BlockNotRendered (Pandoc.BulletList [[Pandoc.Plain [Pandoc.Str "Two"]]])]
+
+      assertWritesSpansAndReports input expected reported
 
   describe "Content the spans can't hold" $ do
     it "leaves out and reports blocks" $ do
