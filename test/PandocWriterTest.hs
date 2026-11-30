@@ -10,8 +10,9 @@ import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (Para), Inline (Str, Strong), Pandoc, blockQuote, bulletList, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, note, orderedList, para, plain, simpleCaption, singleQuoted, str, strong)
-import Text.Pandoc.Class (runIO)
+import Text.Pandoc.Builder as Pandoc (Block (Div, Para, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), MathType (InlineMath), Pandoc, blockQuote, bulletList, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, math, note, orderedList, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Class (getLog, runPure)
+import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
 tests :: IO TestTree
 tests = do
@@ -104,6 +105,53 @@ spec = do
             ]
 
       assertWritesSpans input expected
+
+  describe "Content the spans can't hold" $ do
+    it "leaves out and reports blocks" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.para (Pandoc.str "Before")
+                <> Pandoc.rawBlock "html" "<details>Hidden</details>"
+                <> Pandoc.para (Pandoc.str "After")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpan "Before",
+              Automerge.paragraphSpan [],
+              Automerge.textSpan "After"
+            ]
+
+          reported = [BlockNotRendered (Pandoc.RawBlock (Pandoc.Format "html") "<details>Hidden</details>")]
+
+      assertWritesSpansAndReports input expected reported
+
+    it "leaves out and reports a div" $ do
+      let input = Pandoc.doc $ Pandoc.divWith ("", ["warning"], []) (Pandoc.para (Pandoc.str "Inside"))
+
+          reported = [BlockNotRendered (Pandoc.Div ("", ["warning"], []) [Pandoc.Para [Pandoc.Str "Inside"]])]
+
+      assertWritesSpansAndReports input [] reported
+
+    it "leaves out and reports inlines" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.para $
+                Pandoc.str "Some "
+                  <> Pandoc.strikeout (Pandoc.str "struck")
+                  <> Pandoc.str " text and "
+                  <> Pandoc.math "x^2"
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpan "Some  text and "
+            ]
+
+          reported =
+            [ InlineNotRendered (Pandoc.Strikeout [Pandoc.Str "struck"]),
+              InlineNotRendered (Pandoc.Math Pandoc.InlineMath "x^2")
+            ]
+
+      assertWritesSpansAndReports input expected reported
 
   describe "Quotes" $ do
     it "writes quoted text with its quotation marks" $ do
@@ -273,10 +321,17 @@ spec = do
       assertWritesSpans input expected
 
 assertWritesSpans :: Pandoc.Pandoc -> [Automerge.Span] -> IO ()
-assertWritesSpans input expected = do
-  result <- runIO $ writeAutomerge def input
-  case result of
+assertWritesSpans input expected = assertWritesSpansAndReports input expected []
+
+assertWritesSpansAndReports :: Pandoc.Pandoc -> [Automerge.Span] -> [LogMessage] -> IO ()
+assertWritesSpansAndReports input expectedSpans expectedLog =
+  case runPure writeWithLog of
     Left err -> expectationFailure ("writeAutomerge failed: " <> show err)
-    Right jsonText -> case parseAutomergeSpansText jsonText of
+    Right (jsonText, logMessages) -> case parseAutomergeSpansText jsonText of
       Left parseErr -> expectationFailure ("parseAutomergeSpansText failed: " <> parseErr)
-      Right actual -> actual `shouldBe` expected
+      Right actualSpans -> (actualSpans, logMessages) `shouldBe` (expectedSpans, expectedLog)
+  where
+    writeWithLog = do
+      jsonText <- writeAutomerge def input
+      logMessages <- getLog
+      pure (jsonText, logMessages)

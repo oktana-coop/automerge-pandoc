@@ -2,10 +2,12 @@ module PandocWriter (writeAutomerge) where
 
 import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (..), CodeBlockLanguage (..), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), toJSONText)
 import Control.Monad.State (State, get, modify, runState)
+import Control.Monad.Writer (WriterT, runWriterT, tell)
 import qualified Data.Text as T
 import Text.Pandoc (WriterOptions)
-import Text.Pandoc.Class (PandocMonad)
+import Text.Pandoc.Class (PandocMonad, report)
 import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Pandoc (Pandoc), QuoteType (..))
+import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 import Text.Pandoc.Shared (stringify)
 
 data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption deriving (Show, Eq)
@@ -18,6 +20,10 @@ data NoteData = NoteData
 
 type NotesState = State NoteData
 
+data Unrepresentable = UnrepresentableBlock Pandoc.Block | UnrepresentableInline Pandoc.Inline
+
+type UnrepresentableWriter = WriterT [Unrepresentable]
+
 toAutomergeBlockType :: ContainerBlockType -> BlockType
 toAutomergeBlockType BulletListItem = Automerge.UnorderedListItemType
 toAutomergeBlockType OrderedListItem = Automerge.OrderedListItemType
@@ -26,20 +32,25 @@ toAutomergeBlockType PandocWriter.Figure = Automerge.FigureType
 toAutomergeBlockType PandocWriter.Caption = Automerge.CaptionType
 
 writeAutomerge :: (PandocMonad m) => WriterOptions -> Pandoc.Pandoc -> m T.Text
-writeAutomerge _ (Pandoc.Pandoc _ blocks) = pure $ toJSONText automergeSpans
+writeAutomerge _ (Pandoc.Pandoc _ blocks) = do
+  mapM_ (report . toLogMessage) unrepresentable
+  pure $ toJSONText (mainSpans ++ noteContents notesState)
   where
-    automergeSpans = mainSpans ++ noteContents notesState
-    (mainSpans, notesState) = runState (blocksToAutomergeSpans [] blocks) initialState
+    ((mainSpans, unrepresentable), notesState) = runState (runWriterT (blocksToAutomergeSpans [] blocks)) initialState
     initialState = NoteData 0 []
 
-blocksToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Block] -> NotesState [Automerge.Span]
+    toLogMessage :: Unrepresentable -> LogMessage
+    toLogMessage (UnrepresentableBlock block) = BlockNotRendered block
+    toLogMessage (UnrepresentableInline inline) = InlineNotRendered inline
+
+blocksToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Block] -> UnrepresentableWriter NotesState [Automerge.Span]
 blocksToAutomergeSpans parentBlockTypes blocks = fmap concat (perBlockSpans blocks)
   where
     -- Convert each block into a list of spans (per block), inside the State monad.
-    perBlockSpans :: [Pandoc.Block] -> NotesState [[Automerge.Span]]
+    perBlockSpans :: [Pandoc.Block] -> UnrepresentableWriter NotesState [[Automerge.Span]]
     perBlockSpans = mapM (blockToAutomergeSpans parentBlockTypes)
 
-blockToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Block -> NotesState [Automerge.Span]
+blockToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Block -> UnrepresentableWriter NotesState [Automerge.Span]
 blockToAutomergeSpans parentBlockTypes block = case block of
   -- Plain has no Automerge marker — its inlines flow into the preceding non-embed block's span sequence.
   -- Embed inlines (Image, NoteRef) inside a Plain with a non-embed sibling will be attributed to that sibling.
@@ -72,9 +83,9 @@ blockToAutomergeSpans parentBlockTypes block = case block of
     blockSpans <- blocksToAutomergeSpans figureChildParents figBlocks
     captionSpans <- captionToAutomergeSpans figureChildParents figCaption
     return (figureSpan : blockSpans ++ captionSpans)
-  _ -> return [] -- Ignore blocks we don't recognize
+  _ -> unrepresentableBlock block
 
-captionToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Caption -> NotesState [Automerge.Span]
+captionToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Caption -> UnrepresentableWriter NotesState [Automerge.Span]
 captionToAutomergeSpans _ (Pandoc.Caption Nothing []) = return []
 captionToAutomergeSpans captionParents (Pandoc.Caption maybeShortCap capBlocks) = do
   let captionSpan = containerBlockToSpan captionParents PandocWriter.Caption
@@ -89,7 +100,7 @@ codeBlockLanguageFromPandocAttr (_, classes, _) = case classes of
   -- Assuming language is the first class in Pandoc class attributes.
   language : _ -> Just $ Automerge.CodeBlockLanguage language
 
-containerBlockToAutomergeSpans :: [Automerge.BlockType] -> ContainerBlockType -> [Pandoc.Block] -> NotesState [Automerge.Span]
+containerBlockToAutomergeSpans :: [Automerge.BlockType] -> ContainerBlockType -> [Pandoc.Block] -> UnrepresentableWriter NotesState [Automerge.Span]
 containerBlockToAutomergeSpans parents itemType children = do
   let containerSpan = containerBlockToSpan parents itemType
       childParentTypes = parents <> [toAutomergeBlockType itemType]
@@ -107,16 +118,16 @@ containerBlockToSpan parents containerType =
     containerBlockMarker PandocWriter.Figure = FigureMarker
     containerBlockMarker PandocWriter.Caption = CaptionMarker
 
-inlinesToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Inline] -> NotesState [Automerge.Span]
+inlinesToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Inline] -> UnrepresentableWriter NotesState [Automerge.Span]
 inlinesToAutomergeSpans parents inlines =
   -- Use fmap to lift `mergeSameMarkSpans . concat` over the State structure
   fmap (mergeSameMarkSpans . concat) (perInlineSpans inlines)
   where
     -- Convert each inline into a list of spans, inside the State monad.
-    perInlineSpans :: [Pandoc.Inline] -> NotesState [[Automerge.Span]]
+    perInlineSpans :: [Pandoc.Inline] -> UnrepresentableWriter NotesState [[Automerge.Span]]
     perInlineSpans = mapM (inlineToAutomergeSpans parents)
 
-inlineToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Inline -> NotesState [Automerge.Span]
+inlineToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Inline -> UnrepresentableWriter NotesState [Automerge.Span]
 inlineToAutomergeSpans parents inline = case inline of
   Pandoc.Note noteBlocks -> do
     -- Generate note ID and create note content
@@ -157,7 +168,12 @@ inlineToAutomergeSpans parents inline = case inline of
     quotedSpans <- inlinesToAutomergeSpans parents inlines
     let (openingMark, closingMark) = quotationMarks quoteType
     return (textSpan openingMark : quotedSpans ++ [textSpan closingMark])
-  _ -> return $ Automerge.TextSpan <$> inlineToTextSpan inline
+  Pandoc.Str text -> return [textSpan text]
+  Pandoc.Space -> return [textSpan (T.pack " ")]
+  Pandoc.SoftBreak -> return [textSpan (T.pack " ")]
+  Pandoc.LineBreak -> return [textSpan (T.pack "\n")]
+  Pandoc.Code _ text -> return [Automerge.TextSpan $ AutomergeText text [Automerge.Code]]
+  _ -> unrepresentableInline inline
   where
     textSpan :: T.Text -> Automerge.Span
     textSpan text = Automerge.TextSpan $ AutomergeText text []
@@ -165,6 +181,16 @@ inlineToAutomergeSpans parents inline = case inline of
 quotationMarks :: Pandoc.QuoteType -> (T.Text, T.Text)
 quotationMarks Pandoc.SingleQuote = (T.pack "\8216", T.pack "\8217") -- ‘ ’
 quotationMarks Pandoc.DoubleQuote = (T.pack "\8220", T.pack "\8221") -- “ ”
+
+unrepresentableBlock :: (Monad m) => Pandoc.Block -> UnrepresentableWriter m [Automerge.Span]
+unrepresentableBlock block = do
+  tell [UnrepresentableBlock block]
+  return []
+
+unrepresentableInline :: (Monad m) => Pandoc.Inline -> UnrepresentableWriter m [Automerge.Span]
+unrepresentableInline inline = do
+  tell [UnrepresentableInline inline]
+  return []
 
 mergeSameMarkSpans :: [Automerge.Span] -> [Automerge.Span]
 mergeSameMarkSpans = foldr mergeOrAppendAdjacent []
@@ -179,24 +205,6 @@ mergeSameMarkSpans = foldr mergeOrAppendAdjacent []
 
     joinSameMarkTextSpans :: Automerge.TextSpan -> Automerge.TextSpan -> Automerge.TextSpan
     joinSameMarkTextSpans textSpan1 textSpan2 = AutomergeText (value textSpan1 <> value textSpan2) (marks textSpan1)
-
-extractTextFromInline :: Pandoc.Inline -> T.Text
-extractTextFromInline (Pandoc.Str s) = s
-extractTextFromInline Pandoc.Space = T.pack " "
-extractTextFromInline Pandoc.SoftBreak = T.pack " "
-extractTextFromInline Pandoc.LineBreak = T.pack "\n"
-extractTextFromInline (Pandoc.Code _ txt) = txt
-extractTextFromInline _ = T.empty
-
-inlineToTextSpan :: Pandoc.Inline -> [Automerge.TextSpan]
-inlineToTextSpan inline = case inline of
-  Pandoc.Str _ -> [AutomergeText (extractTextFromInline inline) []]
-  Pandoc.Space -> [AutomergeText (extractTextFromInline inline) []]
-  Pandoc.SoftBreak -> [AutomergeText (extractTextFromInline inline) []]
-  Pandoc.LineBreak -> [AutomergeText (extractTextFromInline inline) []]
-  Pandoc.Code _ txt -> [AutomergeText txt [Automerge.Code]]
-  -- TODO: Handle other inline elements
-  _ -> []
 
 -- Alt text is plain text, so formatted alt text is flattened.
 buildAutomergeImage :: T.Text -> T.Text -> [Pandoc.Inline] -> Automerge.Image

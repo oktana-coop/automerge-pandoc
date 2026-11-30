@@ -6,6 +6,14 @@ CLI tool that converts [Automerge rich text](https://automerge.org/docs/referenc
 
 [Automerge Spans](https://automerge.org/automerge/api-docs/js/types/next.Span.html) (their JSON format) are used as the representation of Automerge rich text. When converting from Automerge spans to other formats, a conversion to the Haskell [Pandoc](https://hackage.haskell.org/package/pandoc-types-1.23.1/docs/Text-Pandoc-Definition.html) type is done first. This type corresponds to Pandoc's model for rich text. Then, Pandoc can handle producing an output to any of its supported formats. The inverse operation (other formats to Automerge spans) are done by first converting to the `Pandoc` model and then mapping it to the Automerge spans. Reading from and writing to various formats using Pandoc is based on its [simple example](https://pandoc.org/using-the-pandoc-api.html#a-simple-example).
 
+### Content the Spans Can't Hold
+
+Like Pandoc's writers, the conversion to Automerge spans leaves out the content the spans can't hold, and reports each block or inline it leaves out with a `BlockNotRendered` or `InlineNotRendered` log message:
+
+- blocks like tables, line blocks, definition lists, divs and raw blocks, and inlines like strikeout, math, citations, spans and raw inlines.
+
+An image's alt text is written as plain text.
+
 ## Prerequisites
 
 Install GHC and [cabal](https://www.haskell.org/cabal/), e.g. with [GHCup](https://www.haskell.org/ghcup/), so that you can run the CLI. Use the GHC version that `with-compiler` names in `cabal.project`, and a cabal version that supports it.
