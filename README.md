@@ -19,6 +19,12 @@ Other content it writes in the closest form the spans can hold, so it reads back
 - an image's alt text is written as plain text, without its formatting;
 - a `Plain` block is written as a paragraph unless it's the first block of a list item, block quote, note, figure or caption, since Automerge's rich text has only paragraphs.
 
+### Metadata
+
+Automerge's rich text has no metadata, so the document's metadata is written as one `__ext__meta` block at the start of the spans, with Pandoc's JSON for it in its `meta` attribute.
+
+The metadata is held as one string, which Automerge merges character by character. So when concurrent changes both change the metadata, even in the same way, the merged string isn't usable metadata.
+
 ## Prerequisites
 
 Install GHC and [cabal](https://www.haskell.org/cabal/), e.g. with [GHCup](https://www.haskell.org/ghcup/), so that you can run the CLI. Use the GHC version that `with-compiler` names in `cabal.project`, and a cabal version that supports it.

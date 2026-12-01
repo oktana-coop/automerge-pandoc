@@ -8,9 +8,10 @@ import Data.Maybe (isJust)
 import qualified Data.Text as T
 import Text.Pandoc (WriterOptions)
 import Text.Pandoc.Class (PandocMonad, report)
-import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Pandoc (Pandoc), QuoteType (..))
+import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Meta, Pandoc (Pandoc), QuoteType (..), isNullMeta)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 import Text.Pandoc.Shared (stringify)
+import Utils.JSON (stringifyObject)
 
 data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption | ShortCaption deriving (Show, Eq)
 
@@ -35,9 +36,9 @@ toAutomergeBlockType PandocWriter.Caption = Automerge.CaptionType
 toAutomergeBlockType ShortCaption = Automerge.ShortCaptionType
 
 writeAutomerge :: (PandocMonad m) => WriterOptions -> Pandoc.Pandoc -> m T.Text
-writeAutomerge _ (Pandoc.Pandoc _ blocks) = do
+writeAutomerge _ (Pandoc.Pandoc meta blocks) = do
   mapM_ (report . toLogMessage) unrepresentable
-  pure $ toJSONText (mainSpans ++ noteContents notesState)
+  pure $ toJSONText (metaSpans meta ++ mainSpans ++ noteContents notesState)
   where
     ((mainSpans, unrepresentable), notesState) = runState (runWriterT (blocksToAutomergeSpans [] blocks)) initialState
     initialState = NoteData 0 []
@@ -45,6 +46,12 @@ writeAutomerge _ (Pandoc.Pandoc _ blocks) = do
     toLogMessage :: Unrepresentable -> LogMessage
     toLogMessage (UnrepresentableBlock block) = BlockNotRendered block
     toLogMessage (UnrepresentableInline inline) = InlineNotRendered inline
+
+-- Automerge's rich text has no metadata, so it's written as one block at the start, holding Pandoc's JSON for it.
+metaSpans :: Pandoc.Meta -> [Automerge.Span]
+metaSpans meta
+  | Pandoc.isNullMeta meta = []
+  | otherwise = [Automerge.BlockSpan $ AutomergeBlock (MetaMarker $ stringifyObject meta) [] True]
 
 blocksToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Block] -> UnrepresentableWriter NotesState [Automerge.Span]
 blocksToAutomergeSpans parentBlockTypes blocks = concat <$> zipWithM blockSpans (Nothing : map Just blocks) blocks

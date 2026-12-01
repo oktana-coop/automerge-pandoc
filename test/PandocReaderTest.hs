@@ -3,13 +3,14 @@
 module PandocReaderTest (tests) where
 
 import Automerge as A (BlockType (..), Mark (..))
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
+import qualified Data.Text as T
 import PandocReader (toPandoc)
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (PandocError (PandocParseError))
-import Text.Pandoc.Builder as Pandoc (blockQuote, bulletList, caption, code, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, note, orderedList, para, plain, simpleCaption, str, strong, toList)
+import Text.Pandoc.Builder as Pandoc (blockQuote, bulletList, caption, code, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, note, orderedList, para, plain, setTitle, simpleCaption, str, strong, toList)
 import Text.Pandoc.Class (runIO)
 
 tests :: IO TestTree
@@ -986,7 +987,43 @@ spec = do
       case result of
         Left err -> expectationFailure ("toPandoc failed: " <> show err)
         Right actual -> actual `shouldBe` Pandoc.doc expected
+  describe "Metadata" $ do
+    it "reads the metadata from the block at the start" $ do
+      let input =
+            [ Automerge.metaSpan "{\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Café\"}]}}",
+              Automerge.paragraphSpan [],
+              Automerge.textSpan "Text."
+            ]
+
+          expected = Pandoc.setTitle (Pandoc.str "Café") $ Pandoc.doc $ Pandoc.para $ Pandoc.str "Text."
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left err -> expectationFailure ("toPandoc failed: " <> show err)
+        Right actual -> actual `shouldBe` expected
+
   describe "Malformed spans" $ do
+    it "fails with a parse error for more than one metadata node" $ do
+      let input =
+            [ Automerge.metaSpan "{}",
+              Automerge.metaSpan "{}"
+            ]
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left (PandocParseError message) -> message `shouldBe` "Error in mapping: found more than one metadata node"
+        Left err -> expectationFailure ("Expected a parse error, got: " <> show err)
+        Right actual -> expectationFailure ("Expected a parse error, got: " <> show actual)
+
+    it "fails with a parse error for metadata it can't decode" $ do
+      let input = [Automerge.metaSpan "not JSON"]
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left (PandocParseError message) -> message `shouldSatisfy` T.isPrefixOf "Error in mapping: could not decode the metadata: "
+        Left err -> expectationFailure ("Expected a parse error, got: " <> show err)
+        Right actual -> expectationFailure ("Expected a parse error, got: " <> show actual)
+
     it "fails with a parse error for a caption outside a figure" $ do
       let input =
             [ Automerge.captionSpan [],

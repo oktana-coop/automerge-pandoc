@@ -4,13 +4,13 @@ module PandocWriterTest (tests) where
 
 import Automerge as A (BlockType (..), parseAutomergeSpansText)
 import qualified Automerge as Automerge (Span)
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, linkTextSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
 import PandocWriter (writeAutomerge)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, math, note, orderedList, orderedListWith, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, math, note, orderedList, orderedListWith, para, plain, rawBlock, setTitle, simpleCaption, singleQuoted, str, strikeout, strong)
 import Text.Pandoc.Class (getLog, runPure)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
@@ -418,6 +418,18 @@ spec = do
               Automerge.textSpan "Caption text",
               Automerge.shortCaptionSpan [A.FigureType, A.CaptionType],
               Automerge.textSpan "Short"
+            ]
+
+      assertWritesSpans input expected
+
+  describe "Metadata" $ do
+    it "writes the metadata as a block before the document's blocks" $ do
+      let input = Pandoc.setTitle (Pandoc.str "Café") $ Pandoc.doc $ Pandoc.para (Pandoc.str "Text.")
+
+          expected =
+            [ Automerge.metaSpan "{\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Café\"}]}}",
+              Automerge.paragraphSpan [],
+              Automerge.textSpan "Text."
             ]
 
       assertWritesSpans input expected

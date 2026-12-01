@@ -84,6 +84,7 @@ data BlockType
   | HorizontalRuleType
   | NoteRefType
   | NoteContentType
+  | MetaType
   deriving (Show, Eq)
 
 instance FromJSON BlockType where
@@ -102,6 +103,7 @@ instance FromJSON BlockType where
     "horizontal-rule" -> pure HorizontalRuleType
     "__ext__note_ref" -> pure NoteRefType
     "__ext__note_content" -> pure NoteContentType
+    "__ext__meta" -> pure MetaType
     _ -> fail "Invalid block type"
 
 instance ToJSON BlockType where
@@ -120,6 +122,7 @@ instance ToJSON BlockType where
     HorizontalRuleType -> String "horizontal-rule"
     NoteRefType -> String "__ext__note_ref"
     NoteContentType -> String "__ext__note_content"
+    MetaType -> String "__ext__meta"
 
 data BlockMarker
   = ParagraphMarker
@@ -135,6 +138,8 @@ data BlockMarker
   | HorizontalRuleMarker
   | NoteRefMarker NoteId
   | NoteContentMarker NoteId
+  | -- The document's metadata, as JSON.
+    MetaMarker T.Text
   deriving (Show, Eq)
 
 data TextSpan = AutomergeText {value :: T.Text, marks :: [Mark]} deriving (Show, Eq)
@@ -155,6 +160,7 @@ blockType (AutomergeBlock (ShortCaptionMarker) _ _) = ShortCaptionType
 blockType (AutomergeBlock (HorizontalRuleMarker) _ _) = HorizontalRuleType
 blockType (AutomergeBlock (NoteRefMarker _) _ _) = NoteRefType
 blockType (AutomergeBlock (NoteContentMarker _) _ _) = NoteContentType
+blockType (AutomergeBlock (MetaMarker _) _ _) = MetaType
 
 data Span
   = BlockSpan BlockSpan
@@ -205,6 +211,10 @@ parseBlock v = do
       attrs <- blockData .: "attrs"
       noteId <- attrs .: "id"
       pure $ BlockSpan $ AutomergeBlock (NoteContentMarker noteId) parents embed
+    MetaType -> do
+      attrs <- blockData .: "attrs"
+      meta <- attrs .: "meta"
+      pure $ BlockSpan $ AutomergeBlock (MetaMarker meta) parents embed
 
 parseInline :: Object -> Parser Span
 parseInline v = do
@@ -379,6 +389,17 @@ instance ToJSON Span where
                 "parents" .= parents,
                 "type" .= T.pack "__ext__note_content",
                 "attrs" .= object ["id" .= noteId]
+              ]
+        ]
+    MetaMarker meta ->
+      object
+        [ "type" .= T.pack "block",
+          "value"
+            .= object
+              [ "isEmbed" .= embed,
+                "parents" .= parents,
+                "type" .= T.pack "__ext__meta",
+                "attrs" .= object ["meta" .= meta]
               ]
         ]
   toJSON (TextSpan (AutomergeText val extractedMarks)) =

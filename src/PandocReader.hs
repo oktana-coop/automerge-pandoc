@@ -5,6 +5,8 @@ module PandocReader (toPandoc, readAutomerge) where
 import Automerge (BlockMarker (..), BlockSpan (..), CodeBlock (..), CodeBlockLanguage (..), Heading (..), HeadingLevel (..), Image(..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), isEmbed, isParent, parseAutomergeSpansText, takeUntilNextSameBlockTypeSibling, takeUntilNonEmbedBlockSpan)
 import Control.Monad ((>=>))
 import Control.Monad.Except (throwError)
+import Data.Aeson (eitherDecodeStrictText)
+import Data.Bifunctor (first)
 import Data.List (find, groupBy, partition)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty, toList)
 import qualified Data.Map as M
@@ -20,14 +22,15 @@ import Text.Pandoc.Builder as Pandoc
     Inlines,
     ListNumberDelim (DefaultDelim),
     ListNumberStyle (DefaultStyle),
-    Pandoc,
+    Meta,
+    Pandoc (..),
     caption,
     code,
-    doc,
     emph,
     fromList,
     link,
     nullAttr,
+    nullMeta,
     singleton,
     str,
     strong,
@@ -55,14 +58,32 @@ readAutomerge _ =
     handleParsingErrorMessage = throwError . PandocParseError . T.pack
 
 toPandoc :: (PandocMonad m) => [Automerge.Span] -> m Pandoc.Pandoc
-toPandoc = (either throwError (pure . Pandoc.doc)) . convertSpansToBlocks
+toPandoc spans = either throwError pure $ do
+  meta <- readMeta metaSpans
+  blocks <- convertSpansToBlocks bodySpans
+  pure $ Pandoc.Pandoc meta (Pandoc.toList blocks)
   where
+    -- The metadata is a block at the top level.
+    (metaSpans, bodySpans) = partition isTopLevelMetaSpan spans
+
+    isTopLevelMetaSpan :: Automerge.Span -> Bool
+    isTopLevelMetaSpan (Automerge.BlockSpan (AutomergeBlock (MetaMarker _) [] _)) = True
+    isTopLevelMetaSpan _ = False
+
+    readMeta :: [Automerge.Span] -> Either PandocError Pandoc.Meta
+    readMeta [] = Right Pandoc.nullMeta
+    readMeta [Automerge.BlockSpan (AutomergeBlock (MetaMarker meta) _ _)] = first toDecodeError (eitherDecodeStrictText meta)
+    readMeta _ = Left $ PandocParseError "Error in mapping: found more than one metadata node"
+
+    toDecodeError :: String -> PandocError
+    toDecodeError message = PandocParseError $ "Error in mapping: could not decode the metadata: " <> T.pack message
+
     convertSpansToBlocks :: [Automerge.Span] -> Either PandocError Pandoc.Blocks
     convertSpansToBlocks = fromMaybe (Right $ Pandoc.fromList []) . fmap treeToPandocBlocks . buildTree
 
 newtype NoteId = NoteId T.Text deriving (Show, Eq, Ord)
 
-data BlockNode = PandocBlock Pandoc.Block | BulletListItem | OrderedListItem | Caption | ShortCaption | NoteRef PandocReader.NoteId | NoteContent PandocReader.NoteId deriving (Show)
+data BlockNode = PandocBlock Pandoc.Block | BulletListItem | OrderedListItem | Caption | ShortCaption | NoteRef PandocReader.NoteId | NoteContent PandocReader.NoteId | Metadata deriving (Show)
 
 data DocNode = Root | BlockNode BlockNode | InlineNode Pandoc.Inlines deriving (Show)
 
@@ -122,6 +143,7 @@ buildBlockNode marker = case marker of
   Automerge.HorizontalRuleMarker -> BlockNode $ PandocBlock $ Pandoc.HorizontalRule
   Automerge.NoteRefMarker (Automerge.NoteId noteId) -> BlockNode $ NoteRef (PandocReader.NoteId noteId)
   Automerge.NoteContentMarker (Automerge.NoteId noteId) -> BlockNode $ NoteContent (PandocReader.NoteId noteId)
+  Automerge.MetaMarker _ -> BlockNode Metadata
 
 convertTextSpan :: Automerge.TextSpan -> Pandoc.Inlines
 convertTextSpan = convertMarksToInlines <*> convertTextToInlines
@@ -238,6 +260,7 @@ treeNodeToPandocElement node childrenNodes = case node of
   (BlockNode (PandocBlock (Pandoc.HorizontalRule))) -> [Right $ BlockElement Pandoc.HorizontalRule]
   (BlockNode (NoteRef _)) -> [Left $ PandocParseError "Error in mapping: found unmapped or orphan note ref node"]
   (BlockNode (NoteContent _)) -> [Left $ PandocParseError "Error in mapping: found unmapped or orphan note content node"]
+  (BlockNode Metadata) -> [Left $ PandocParseError "Error in mapping: found a metadata node below the top level"]
   (InlineNode inlines) -> case Pandoc.toList inlines of
     -- A note can have block children, so it needs different handling compared to other inline nodes.
     -- We assume that Inline nodes contain a note only contain a single element since we are creating them in this module (see `replaceNoteRefsWithPandocNotes`).
