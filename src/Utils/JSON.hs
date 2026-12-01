@@ -4,7 +4,7 @@ import Data.Aeson (FromJSON, ToJSON, eitherDecode, encode)
 import Data.Aeson.Types (Parser)
 import qualified Data.ByteString.Lazy.Char8 as BSL8
 import qualified Data.Text as T
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 
 parseStringifiedObject :: (FromJSON a) => T.Text -> Parser a
 parseStringifiedObject txt = case eitherDecode $ BSL8.fromStrict $ encodeUtf8 txt of
@@ -12,7 +12,7 @@ parseStringifiedObject txt = case eitherDecode $ BSL8.fromStrict $ encodeUtf8 tx
   Right val -> pure val
 
 stringifyObject :: (ToJSON a) => a -> T.Text
-stringifyObject = T.pack . BSL8.unpack . encode
+stringifyObject = decodeUtf8 . BSL8.toStrict . encode
 
 parseNonEmpty :: String -> T.Text -> Parser T.Text
 parseNonEmpty fieldName txt

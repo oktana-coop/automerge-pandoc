@@ -4,13 +4,13 @@ module PandocWriterTest (tests) where
 
 import Automerge as A (BlockType (..), parseAutomergeSpansText)
 import qualified Automerge as Automerge (Span)
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, linkTextSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
 import PandocWriter (writeAutomerge)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, math, note, orderedList, orderedListWith, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, math, note, orderedList, orderedListWith, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
 import Text.Pandoc.Class (getLog, runPure)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
@@ -100,6 +100,16 @@ spec = do
           expected =
             [ Automerge.paragraphSpan [],
               Automerge.strongTextSpan "ab"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a link with non-ASCII text in its title" $ do
+      let input = Pandoc.doc $ Pandoc.para $ Pandoc.link "https://example.com" "Le café" (Pandoc.str "Un café")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.linkTextSpan "Un café" "https://example.com" "Le café"
             ]
 
       assertWritesSpans input expected
