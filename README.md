@@ -14,7 +14,10 @@ Like Pandoc's writers, the conversion to Automerge spans leaves out the content 
 - ordered lists that don't start at 1;
 - a list that directly follows a list of the same kind, since its items would be read back as part of that list.
 
-An image's alt text is written as plain text.
+Other content it writes in the closest form the spans can hold, so it reads back slightly changed:
+
+- an image's alt text is written as plain text, without its formatting;
+- a `Plain` block is written as a paragraph unless it's the first block of a list item, block quote, note, figure or caption, since Automerge's rich text has only paragraphs.
 
 ## Prerequisites
 

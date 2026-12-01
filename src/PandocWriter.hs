@@ -4,6 +4,7 @@ import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (.
 import Control.Monad (zipWithM)
 import Control.Monad.State (State, get, modify, runState)
 import Control.Monad.Writer (WriterT, runWriterT, tell)
+import Data.Maybe (isJust)
 import qualified Data.Text as T
 import Text.Pandoc (WriterOptions)
 import Text.Pandoc.Class (PandocMonad, report)
@@ -52,6 +53,13 @@ blocksToAutomergeSpans parentBlockTypes blocks = concat <$> zipWithM blockSpans 
     -- Automerge's rich text infers lists from their items, so a list right after one of the same kind
     -- is unrepresentable: the two would read back as one.
     blockSpans (Just previousBlock) block | isListOfSameKind previousBlock block = unrepresentableBlock block
+    -- Automerge's rich text has only paragraphs, and text reads back as a Plain only right after
+    -- a container's marker, so a Plain anywhere else is written as a paragraph.
+    blockSpans previousBlock (Pandoc.Plain inlines)
+      | isNotFirstInContainer || isTopLevel = blockToAutomergeSpans parentBlockTypes (Pandoc.Para inlines)
+      where
+        isNotFirstInContainer = isJust previousBlock
+        isTopLevel = null parentBlockTypes
     blockSpans _ block = blockToAutomergeSpans parentBlockTypes block
 
     isListOfSameKind :: Pandoc.Block -> Pandoc.Block -> Bool
@@ -62,8 +70,6 @@ blocksToAutomergeSpans parentBlockTypes blocks = concat <$> zipWithM blockSpans 
 blockToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Block -> UnrepresentableWriter NotesState [Automerge.Span]
 blockToAutomergeSpans parentBlockTypes block = case block of
   -- Plain has no Automerge marker — its inlines flow into the preceding non-embed block's span sequence.
-  -- Embed inlines (Image, NoteRef) inside a Plain with a non-embed sibling will be attributed to that sibling.
-  -- TODO: revisit — likely needs a Plain marker in the model or a span-level barrier to preserve the wrapper.
   Pandoc.Plain inlines -> inlinesToAutomergeSpans parentBlockTypes inlines
   Pandoc.Para inlines -> do
     inlineSpans <- inlinesToAutomergeSpans (parentBlockTypes <> [ParagraphType]) inlines

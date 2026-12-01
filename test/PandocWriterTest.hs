@@ -39,6 +39,39 @@ spec = do
 
     assertWritesSpans input expected
 
+  describe "Plain" $ do
+    it "writes a Plain that follows another block of its container as a paragraph" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.bulletList
+                [ Pandoc.plain (Pandoc.str "a")
+                    <> Pandoc.bulletList [Pandoc.plain (Pandoc.str "b")]
+                    <> Pandoc.plain (Pandoc.str "c")
+                ]
+
+          expected =
+            [ Automerge.unorderedListItemSpan [],
+              Automerge.textSpan "a",
+              Automerge.unorderedListItemSpan [A.UnorderedListItemType],
+              Automerge.textSpan "b",
+              Automerge.paragraphSpan [A.UnorderedListItemType],
+              Automerge.textSpan "c"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a top-level Plain as a paragraph" $ do
+      let input = Pandoc.doc $ Pandoc.plain (Pandoc.str "x") <> Pandoc.para (Pandoc.str "y")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpan "x",
+              Automerge.paragraphSpan [],
+              Automerge.textSpan "y"
+            ]
+
+      assertWritesSpans input expected
+
   describe "Marks" $ do
     it "writes interleaved marks as separate text spans" $ do
       let input =
