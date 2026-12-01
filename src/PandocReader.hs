@@ -62,7 +62,7 @@ toPandoc = (either throwError (pure . Pandoc.doc)) . convertSpansToBlocks
 
 newtype NoteId = NoteId T.Text deriving (Show, Eq, Ord)
 
-data BlockNode = PandocBlock Pandoc.Block | BulletListItem | OrderedListItem | Caption | NoteRef PandocReader.NoteId | NoteContent PandocReader.NoteId deriving (Show)
+data BlockNode = PandocBlock Pandoc.Block | BulletListItem | OrderedListItem | Caption | ShortCaption | NoteRef PandocReader.NoteId | NoteContent PandocReader.NoteId deriving (Show)
 
 data DocNode = Root | BlockNode BlockNode | InlineNode Pandoc.Inlines deriving (Show)
 
@@ -118,6 +118,7 @@ buildBlockNode marker = case marker of
       imgAltInlines = maybe mempty Pandoc.str imgAlt
   Automerge.FigureMarker -> BlockNode $ PandocBlock $ Pandoc.Figure nullAttr emptyCaption []
   Automerge.CaptionMarker -> BlockNode $ PandocReader.Caption
+  Automerge.ShortCaptionMarker -> BlockNode $ PandocReader.ShortCaption
   Automerge.HorizontalRuleMarker -> BlockNode $ PandocBlock $ Pandoc.HorizontalRule
   Automerge.NoteRefMarker (Automerge.NoteId noteId) -> BlockNode $ NoteRef (PandocReader.NoteId noteId)
   Automerge.NoteContentMarker (Automerge.NoteId noteId) -> BlockNode $ NoteContent (PandocReader.NoteId noteId)
@@ -212,7 +213,7 @@ pruneNonPandocNodeNotes (Node node children) = Node node prunedChildren
 treeToPandocBlocks :: Tree DocNode -> Either PandocError Pandoc.Blocks
 treeToPandocBlocks tree = sequenceA (foldTree treeNodeToPandocElement tree) >>= getBlockSeq
 
-data PandocElement = BlockElement Pandoc.Block | InlineElement Pandoc.Inlines | CaptionElement Pandoc.Caption
+data PandocElement = BlockElement Pandoc.Block | InlineElement Pandoc.Inlines | CaptionElement Pandoc.Caption | ShortCaptionElement Pandoc.Inlines
 
 treeNodeToPandocElement :: DocNode -> [[Either PandocError PandocElement]] -> [Either PandocError PandocElement]
 treeNodeToPandocElement node childrenNodes = case node of
@@ -232,6 +233,7 @@ treeNodeToPandocElement node childrenNodes = case node of
   (BlockNode (PandocBlock (Pandoc.OrderedList attrs _))) -> [fmap (BlockElement . Pandoc.OrderedList attrs) (mapToChildBlocks childrenNodes)]
   (BlockNode (PandocBlock (Pandoc.BlockQuote _))) -> [fmap (BlockElement . Pandoc.BlockQuote) (collectChildrenAsBlocks childrenNodes)]
   (BlockNode (Caption)) -> [buildCaptionElement childrenNodes]
+  (BlockNode (ShortCaption)) -> [fmap ShortCaptionElement (concatChildrenInlines childrenNodes)]
   (BlockNode (PandocBlock (Pandoc.Figure attr _ _))) -> [buildFigureElement attr childrenNodes]
   (BlockNode (PandocBlock (Pandoc.HorizontalRule))) -> [Right $ BlockElement Pandoc.HorizontalRule]
   (BlockNode (NoteRef _)) -> [Left $ PandocParseError "Error in mapping: found unmapped or orphan note ref node"]
@@ -255,28 +257,35 @@ treeNodeToPandocElement node childrenNodes = case node of
     collectChildrenAsBlocks :: [[Either PandocError PandocElement]] -> Either PandocError [Pandoc.Block]
     collectChildrenAsBlocks = traverseAssertingChildIsBlock . wrapInlinesToPlain . concatAdjacentInlines . concat
 
+    -- The short caption has a block of its own, so text right under the caption is a Plain block of it.
     buildCaptionElement :: [[Either PandocError PandocElement]] -> Either PandocError PandocElement
     buildCaptionElement children = do
-      let (shortCap, restChildren) = splitShortCaptionAndBlocks $ concatAdjacentInlines $ concat children
-      blocks <- traverseAssertingChildIsBlock restChildren
-      pure $ CaptionElement $ Pandoc.caption shortCap (Pandoc.fromList blocks)
+      let (shortCaptionElements, blockChildren) = partition isShortCaptionElement $ concat children
+      shortCaption <- buildShortCaption shortCaptionElements
+      blocks <- collectChildrenAsBlocks [blockChildren]
+      pure $ CaptionElement $ Pandoc.caption shortCaption (Pandoc.fromList blocks)
       where
-        splitShortCaptionAndBlocks :: [Either PandocError PandocElement] -> (Maybe [Pandoc.Inline], [Either PandocError PandocElement])
-        splitShortCaptionAndBlocks (Right (InlineElement inlines) : rest) = (Just (Pandoc.toList inlines), rest)
-        splitShortCaptionAndBlocks items = (Nothing, items)
+        isShortCaptionElement :: Either PandocError PandocElement -> Bool
+        isShortCaptionElement (Right (ShortCaptionElement _)) = True
+        isShortCaptionElement _ = False
+
+        buildShortCaption :: [Either PandocError PandocElement] -> Either PandocError (Maybe [Pandoc.Inline])
+        buildShortCaption [] = Right Nothing
+        buildShortCaption [Right (ShortCaptionElement inlines)] = Right $ Just $ Pandoc.toList inlines
+        buildShortCaption _ = Left $ PandocParseError "Error in mapping: caption has more than one short caption"
 
     buildFigureElement :: Pandoc.Attr -> [[Either PandocError PandocElement]] -> Either PandocError PandocElement
     buildFigureElement attr children = do
-      let (captionItems, blockChildren) = partitionFigureChildren $ concat children
-      figCaption <- buildFigureCaption captionItems
+      let (captionElements, blockChildren) = partitionFigureChildren $ concat children
+      figCaption <- buildFigureCaption captionElements
       figBlocks <- collectChildrenAsBlocks [blockChildren]
       pure $ BlockElement $ Pandoc.Figure attr figCaption figBlocks
       where
         partitionFigureChildren :: [Either PandocError PandocElement] -> ([Either PandocError PandocElement], [Either PandocError PandocElement])
-        partitionFigureChildren = partition isCaptionItem
+        partitionFigureChildren = partition isCaptionElement
           where
-            isCaptionItem (Right (CaptionElement _)) = True
-            isCaptionItem _ = False
+            isCaptionElement (Right (CaptionElement _)) = True
+            isCaptionElement _ = False
 
         buildFigureCaption :: [Either PandocError PandocElement] -> Either PandocError Pandoc.Caption
         buildFigureCaption [] = Right emptyCaption
@@ -298,6 +307,7 @@ treeNodeToPandocElement node childrenNodes = case node of
         wrapInlines :: PandocElement -> PandocElement
         wrapInlines (BlockElement block) = BlockElement block
         wrapInlines (CaptionElement c) = CaptionElement c
+        wrapInlines (ShortCaptionElement inlines) = ShortCaptionElement inlines
         wrapInlines (InlineElement inlines) = BlockElement $ Pandoc.Plain $ Pandoc.toList inlines
 
     mapToChildBlocks :: [[Either PandocError PandocElement]] -> Either PandocError [[Pandoc.Block]]
@@ -316,13 +326,16 @@ assertBlock :: PandocElement -> Either PandocError Pandoc.Block
 assertBlock (BlockElement block) = Right block
 assertBlock (InlineElement _) = Left $ PandocParseError "Error in mapping: found orphan inline node"
 assertBlock (CaptionElement _) = Left $ PandocParseError "Error in mapping: found orphan caption node"
+assertBlock (ShortCaptionElement _) = Left $ PandocParseError "Error in mapping: found orphan short caption node"
 
 assertInlines :: PandocElement -> Either PandocError Pandoc.Inlines
 assertInlines (BlockElement _) = Left $ PandocParseError "Error in mapping: found block node in inline node slot"
 assertInlines (CaptionElement _) = Left $ PandocParseError "Error in mapping: found caption node in inline node slot"
+assertInlines (ShortCaptionElement _) = Left $ PandocParseError "Error in mapping: found short caption node in inline node slot"
 assertInlines (InlineElement inlines) = Right $ inlines
 
 assertCaption :: PandocElement -> Either PandocError Pandoc.Caption
 assertCaption (CaptionElement c) = Right c
 assertCaption (BlockElement _) = Left $ PandocParseError "Error in mapping: found block node in caption node slot"
 assertCaption (InlineElement _) = Left $ PandocParseError "Error in mapping: found inline node in caption node slot"
+assertCaption (ShortCaptionElement _) = Left $ PandocParseError "Error in mapping: found short caption node in caption node slot"

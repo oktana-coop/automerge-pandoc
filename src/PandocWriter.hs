@@ -11,7 +11,7 @@ import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline 
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 import Text.Pandoc.Shared (stringify)
 
-data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption deriving (Show, Eq)
+data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption | ShortCaption deriving (Show, Eq)
 
 data NoteData = NoteData
   { noteCounter :: Int,
@@ -31,6 +31,7 @@ toAutomergeBlockType OrderedListItem = Automerge.OrderedListItemType
 toAutomergeBlockType PandocWriter.BlockQuote = Automerge.BlockQuoteType
 toAutomergeBlockType PandocWriter.Figure = Automerge.FigureType
 toAutomergeBlockType PandocWriter.Caption = Automerge.CaptionType
+toAutomergeBlockType ShortCaption = Automerge.ShortCaptionType
 
 writeAutomerge :: (PandocMonad m) => WriterOptions -> Pandoc.Pandoc -> m T.Text
 writeAutomerge _ (Pandoc.Pandoc _ blocks) = do
@@ -98,12 +99,19 @@ blockToAutomergeSpans parentBlockTypes block = case block of
 
 captionToAutomergeSpans :: [Automerge.BlockType] -> Pandoc.Caption -> UnrepresentableWriter NotesState [Automerge.Span]
 captionToAutomergeSpans _ (Pandoc.Caption Nothing []) = return []
-captionToAutomergeSpans captionParents (Pandoc.Caption maybeShortCap capBlocks) = do
+captionToAutomergeSpans captionParents (Pandoc.Caption maybeShortCaption captionBlocks) = do
   let captionSpan = containerBlockToSpan captionParents PandocWriter.Caption
       childParents = captionParents <> [toAutomergeBlockType PandocWriter.Caption]
-  shortCapSpans <- maybe (return []) (inlinesToAutomergeSpans childParents) maybeShortCap
-  blockSpans <- blocksToAutomergeSpans childParents capBlocks
-  return (captionSpan : shortCapSpans ++ blockSpans)
+  blockSpans <- blocksToAutomergeSpans childParents captionBlocks
+  -- Text belongs to the block marker before it, so the short caption comes after the caption's blocks.
+  shortCaptionSpans <- maybe (return []) (shortCaptionToAutomergeSpans childParents) maybeShortCaption
+  return (captionSpan : blockSpans ++ shortCaptionSpans)
+
+shortCaptionToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Inline] -> UnrepresentableWriter NotesState [Automerge.Span]
+shortCaptionToAutomergeSpans parents shortCaption = do
+  let shortCaptionSpan = containerBlockToSpan parents ShortCaption
+  inlineSpans <- inlinesToAutomergeSpans (parents <> [toAutomergeBlockType ShortCaption]) shortCaption
+  return (shortCaptionSpan : inlineSpans)
 
 codeBlockLanguageFromPandocAttr :: Pandoc.Attr -> Maybe CodeBlockLanguage
 codeBlockLanguageFromPandocAttr (_, classes, _) = case classes of
@@ -128,6 +136,7 @@ containerBlockToSpan parents containerType =
     containerBlockMarker PandocWriter.BlockQuote = BlockQuoteMarker
     containerBlockMarker PandocWriter.Figure = FigureMarker
     containerBlockMarker PandocWriter.Caption = CaptionMarker
+    containerBlockMarker ShortCaption = ShortCaptionMarker
 
 inlinesToAutomergeSpans :: [Automerge.BlockType] -> [Pandoc.Inline] -> UnrepresentableWriter NotesState [Automerge.Span]
 inlinesToAutomergeSpans parents inlines =

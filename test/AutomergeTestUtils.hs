@@ -1,4 +1,4 @@
-module AutomergeTestUtils (paragraphSpan, heading1Span, heading2Span, heading3Span, heading4Span, heading5Span, heading6Span, textSpan, strongTextSpan, emphasisTextSpan, codeTextSpan, textSpanWithMarks, linkTextSpan, codeBlockSpan, blockQuoteSpan, orderedListItemSpan, unorderedListItemSpan, horizontalRuleSpan, noteRefSpan, noteContentSpan, figureSpan, captionSpan, imageSpan) where
+module AutomergeTestUtils (paragraphSpan, heading1Span, heading2Span, heading3Span, heading4Span, heading5Span, heading6Span, textSpan, strongTextSpan, emphasisTextSpan, codeTextSpan, textSpanWithMarks, linkTextSpan, codeBlockSpan, blockQuoteSpan, orderedListItemSpan, unorderedListItemSpan, horizontalRuleSpan, noteRefSpan, noteContentSpan, figureSpan, captionSpan, shortCaptionSpan, imageSpan) where
 
 import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (CodeBlock), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..))
 import qualified Data.Text as T
@@ -68,6 +68,9 @@ figureSpan parents = BlockSpan $ AutomergeBlock FigureMarker parents False
 
 captionSpan :: [BlockType] -> Span
 captionSpan parents = BlockSpan $ AutomergeBlock CaptionMarker parents False
+
+shortCaptionSpan :: [BlockType] -> Span
+shortCaptionSpan parents = BlockSpan $ AutomergeBlock ShortCaptionMarker parents False
 
 imageSpan :: [BlockType] -> String -> Maybe String -> Maybe String -> Span
 imageSpan parents imgSrc imgTitle imgAlt =

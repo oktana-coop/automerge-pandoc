@@ -80,6 +80,7 @@ data BlockType
   | ImageType
   | FigureType
   | CaptionType
+  | ShortCaptionType
   | HorizontalRuleType
   | NoteRefType
   | NoteContentType
@@ -97,6 +98,7 @@ instance FromJSON BlockType where
     "image" -> pure ImageType
     "__ext__figure" -> pure FigureType
     "__ext__caption" -> pure CaptionType
+    "__ext__short_caption" -> pure ShortCaptionType
     "horizontal-rule" -> pure HorizontalRuleType
     "__ext__note_ref" -> pure NoteRefType
     "__ext__note_content" -> pure NoteContentType
@@ -114,6 +116,7 @@ instance ToJSON BlockType where
     ImageType -> String "image"
     FigureType -> String "__ext__figure"
     CaptionType -> String "__ext__caption"
+    ShortCaptionType -> String "__ext__short_caption"
     HorizontalRuleType -> String "horizontal-rule"
     NoteRefType -> String "__ext__note_ref"
     NoteContentType -> String "__ext__note_content"
@@ -128,6 +131,7 @@ data BlockMarker
   | ImageMarker Image
   | FigureMarker
   | CaptionMarker
+  | ShortCaptionMarker
   | HorizontalRuleMarker
   | NoteRefMarker NoteId
   | NoteContentMarker NoteId
@@ -147,6 +151,7 @@ blockType (AutomergeBlock (UnorderedListItemMarker) _ _) = UnorderedListItemType
 blockType (AutomergeBlock (ImageMarker _) _ _) = ImageType
 blockType (AutomergeBlock (FigureMarker) _ _) = FigureType
 blockType (AutomergeBlock (CaptionMarker) _ _) = CaptionType
+blockType (AutomergeBlock (ShortCaptionMarker) _ _) = ShortCaptionType
 blockType (AutomergeBlock (HorizontalRuleMarker) _ _) = HorizontalRuleType
 blockType (AutomergeBlock (NoteRefMarker _) _ _) = NoteRefType
 blockType (AutomergeBlock (NoteContentMarker _) _ _) = NoteContentType
@@ -190,6 +195,7 @@ parseBlock v = do
       pure $ BlockSpan $ AutomergeBlock (ImageMarker img) parents embed
     FigureType -> pure $ BlockSpan $ AutomergeBlock FigureMarker parents embed
     CaptionType -> pure $ BlockSpan $ AutomergeBlock CaptionMarker parents embed
+    ShortCaptionType -> pure $ BlockSpan $ AutomergeBlock ShortCaptionMarker parents embed
     HorizontalRuleType -> pure $ BlockSpan $ AutomergeBlock HorizontalRuleMarker parents embed
     NoteRefType -> do
       attrs <- blockData .: "attrs"
@@ -328,6 +334,17 @@ instance ToJSON Span where
               [ "isEmbed" .= embed,
                 "parents" .= parents,
                 "type" .= T.pack "__ext__caption",
+                "attrs" .= (KM.empty :: KM.KeyMap T.Text)
+              ]
+        ]
+    ShortCaptionMarker ->
+      object
+        [ "type" .= T.pack "block",
+          "value"
+            .= object
+              [ "isEmbed" .= embed,
+                "parents" .= parents,
+                "type" .= T.pack "__ext__short_caption",
                 "attrs" .= (KM.empty :: KM.KeyMap T.Text)
               ]
         ]

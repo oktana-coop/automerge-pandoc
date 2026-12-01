@@ -4,13 +4,13 @@ module PandocWriterTest (tests) where
 
 import Automerge as A (BlockType (..), parseAutomergeSpansText)
 import qualified Automerge as Automerge (Span)
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, strongTextSpan, textSpan, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
 import PandocWriter (writeAutomerge)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, math, note, orderedList, orderedListWith, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, math, note, orderedList, orderedListWith, para, plain, rawBlock, simpleCaption, singleQuoted, str, strikeout, strong)
 import Text.Pandoc.Class (getLog, runPure)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
@@ -341,6 +341,40 @@ spec = do
               Automerge.captionSpan [A.FigureType],
               Automerge.paragraphSpan [A.FigureType, A.CaptionType],
               Automerge.textSpan "Caption text"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a caption's plain text right under the caption" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.figure
+                (Pandoc.simpleCaption (Pandoc.plain (Pandoc.str "Caption text")))
+                (Pandoc.plain $ Pandoc.image "image.png" "" (Pandoc.str "alt"))
+
+          expected =
+            [ Automerge.figureSpan [],
+              Automerge.imageSpan [A.FigureType] "image.png" Nothing (Just "alt"),
+              Automerge.captionSpan [A.FigureType],
+              Automerge.textSpan "Caption text"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a short caption after the caption's blocks" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.figure
+                (Pandoc.caption (Just [Pandoc.Str "Short"]) (Pandoc.plain (Pandoc.str "Caption text")))
+                (Pandoc.plain $ Pandoc.image "image.png" "" (Pandoc.str "alt"))
+
+          expected =
+            [ Automerge.figureSpan [],
+              Automerge.imageSpan [A.FigureType] "image.png" Nothing (Just "alt"),
+              Automerge.captionSpan [A.FigureType],
+              Automerge.textSpan "Caption text",
+              Automerge.shortCaptionSpan [A.FigureType, A.CaptionType],
+              Automerge.textSpan "Short"
             ]
 
       assertWritesSpans input expected

@@ -3,7 +3,7 @@
 module PandocReaderTest (tests) where
 
 import Automerge as A (BlockType (..), Mark (..))
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
 import PandocReader (toPandoc)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
@@ -623,19 +623,19 @@ spec = do
         Left err -> expectationFailure ("toPandoc failed: " <> show err)
         Right actual -> actual `shouldBe` Pandoc.doc expected
 
-    it "handles a figure with a short caption" $ do
+    it "reads the text right under a caption as its plain text" $ do
       let input =
             [ Automerge.figureSpan [],
               Automerge.imageSpan [A.FigureType] "image.png" Nothing (Just "alt"),
               Automerge.captionSpan [A.FigureType],
-              Automerge.textSpan "A short caption"
+              Automerge.textSpan "A caption"
             ]
 
           expected =
             fromList $
               toList $
                 Pandoc.figure
-                  (Pandoc.caption (Just $ Pandoc.toList $ Pandoc.str "A short caption") mempty)
+                  (Pandoc.simpleCaption (Pandoc.plain $ Pandoc.str "A caption"))
                   (Pandoc.plain $ Pandoc.image "image.png" "" (Pandoc.str "alt"))
 
       result <- runIO $ toPandoc input
@@ -690,24 +690,46 @@ spec = do
         Left err -> expectationFailure ("toPandoc failed: " <> show err)
         Right actual -> actual `shouldBe` Pandoc.doc expected
 
-    it "handles a figure with both a short and a block caption" $ do
+    it "handles a figure with a caption of plain text followed by a paragraph" $ do
       let input =
             [ Automerge.figureSpan [],
               Automerge.imageSpan [A.FigureType] "image.png" Nothing (Just "alt"),
               Automerge.captionSpan [A.FigureType],
-              Automerge.textSpan "Short cap",
+              Automerge.textSpan "Plain text",
               Automerge.paragraphSpan [A.FigureType, A.CaptionType],
-              Automerge.textSpan "Block paragraph"
+              Automerge.textSpan "A paragraph"
             ]
 
           expected =
             fromList $
               toList $
                 Pandoc.figure
-                  ( Pandoc.caption
-                      (Just $ Pandoc.toList $ Pandoc.str "Short cap")
-                      (Pandoc.para $ Pandoc.str "Block paragraph")
+                  ( Pandoc.simpleCaption $
+                      Pandoc.plain (Pandoc.str "Plain text")
+                        <> Pandoc.para (Pandoc.str "A paragraph")
                   )
+                  (Pandoc.plain $ Pandoc.image "image.png" "" (Pandoc.str "alt"))
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left err -> expectationFailure ("toPandoc failed: " <> show err)
+        Right actual -> actual `shouldBe` Pandoc.doc expected
+
+    it "handles a figure with caption text and a short caption" $ do
+      let input =
+            [ Automerge.figureSpan [],
+              Automerge.imageSpan [A.FigureType] "image.png" Nothing (Just "alt"),
+              Automerge.captionSpan [A.FigureType],
+              Automerge.textSpan "Caption text",
+              Automerge.shortCaptionSpan [A.FigureType, A.CaptionType],
+              Automerge.textSpan "Short"
+            ]
+
+          expected =
+            fromList $
+              toList $
+                Pandoc.figure
+                  (Pandoc.caption (Just $ Pandoc.toList $ Pandoc.str "Short") (Pandoc.plain $ Pandoc.str "Caption text"))
                   (Pandoc.plain $ Pandoc.image "image.png" "" (Pandoc.str "alt"))
 
       result <- runIO $ toPandoc input
