@@ -4,13 +4,13 @@ module PandocWriterTest (tests) where
 
 import Automerge as A (BlockType (..), parseAutomergeSpansText)
 import qualified Automerge as Automerge (Span)
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, rawBlockSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
 import PandocWriter (writeAutomerge)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, OrderedList, Para, Plain, RawBlock), Format (..), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, math, note, orderedList, orderedListWith, para, plain, rawBlock, setTitle, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, LineBlock, OrderedList, Para, Plain), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, lineBlock, link, math, note, orderedList, orderedListWith, para, plain, rawBlock, setTitle, simpleCaption, singleQuoted, str, strikeout, strong)
 import Text.Pandoc.Class (getLog, runPure)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
@@ -174,12 +174,47 @@ spec = do
 
       assertWritesSpansAndReports input expected reported
 
+  describe "Raw blocks" $ do
+    it "writes a raw block with its format, followed by its text" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.para (Pandoc.str "Before")
+                <> Pandoc.rawBlock "html" "<details>\n<summary>More</summary>\n</details>"
+                <> Pandoc.para (Pandoc.str "After")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpan "Before",
+              Automerge.rawBlockSpan [] "html",
+              Automerge.textSpan "<details>\n<summary>More</summary>\n</details>",
+              Automerge.paragraphSpan [],
+              Automerge.textSpan "After"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a raw block in a list item with the item as its parent" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.bulletList
+                [Pandoc.para (Pandoc.str "Item") <> Pandoc.rawBlock "tex" "\\newpage"]
+
+          expected =
+            [ Automerge.unorderedListItemSpan [],
+              Automerge.paragraphSpan [A.UnorderedListItemType],
+              Automerge.textSpan "Item",
+              Automerge.rawBlockSpan [A.UnorderedListItemType] "tex",
+              Automerge.textSpan "\\newpage"
+            ]
+
+      assertWritesSpans input expected
+
   describe "Content the spans can't hold" $ do
     it "leaves out and reports blocks" $ do
       let input =
             Pandoc.doc $
               Pandoc.para (Pandoc.str "Before")
-                <> Pandoc.rawBlock "html" "<details>Hidden</details>"
+                <> Pandoc.lineBlock [Pandoc.str "A line"]
                 <> Pandoc.para (Pandoc.str "After")
 
           expected =
@@ -189,7 +224,7 @@ spec = do
               Automerge.textSpan "After"
             ]
 
-          reported = [BlockNotRendered (Pandoc.RawBlock (Pandoc.Format "html") "<details>Hidden</details>")]
+          reported = [BlockNotRendered (Pandoc.LineBlock [[Pandoc.Str "A line"]])]
 
       assertWritesSpansAndReports input expected reported
 

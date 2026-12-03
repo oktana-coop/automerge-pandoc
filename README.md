@@ -10,7 +10,7 @@ CLI tool that converts [Automerge rich text](https://automerge.org/docs/referenc
 
 Like Pandoc's writers, the conversion to Automerge spans leaves out the content the spans can't hold, and reports each block or inline it leaves out with a `BlockNotRendered` or `InlineNotRendered` log message:
 
-- blocks like tables, line blocks, definition lists, divs and raw blocks, and inlines like strikeout, math, citations, spans and raw inlines;
+- blocks like tables, line blocks, definition lists and divs, and inlines like strikeout, math, citations, spans and raw inlines;
 - ordered lists that don't start at 1;
 - a list that directly follows a list of the same kind, since its items would be read back as part of that list.
 
@@ -18,6 +18,12 @@ Other content it writes in the closest form the spans can hold, so it reads back
 
 - an image's alt text is written as plain text, without its formatting;
 - a `Plain` block is written as a paragraph unless it's the first block of a list item, block quote, note, figure or caption, since Automerge's rich text has only paragraphs.
+
+### Raw Blocks
+
+A raw block, Pandoc's block of text in another format like HTML or LaTeX, is written as an `__ext__raw_block` block with the format in its `format` attribute, followed by its text, like a code block.
+
+Automerge merges the text character by character, so concurrent changes to one raw block can combine into text that isn't valid in its format.
 
 ### Metadata
 

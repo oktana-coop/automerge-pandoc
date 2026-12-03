@@ -1,7 +1,7 @@
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-module Automerge (parseAutomergeSpans, parseAutomergeSpansText, Span (..), BlockMarker (..), CodeBlock (..), CodeBlockLanguage (..), Heading (..), HeadingLevel (..), Image (..), NoteId (..), BlockSpan (..), BlockType (..), TextSpan (..), Mark (..), Link (..), toJSONText, takeUntilNonEmbedBlockSpan, takeUntilNextSameBlockTypeSibling, isTopLevelBlock, isParent, isSiblingListItem) where
+module Automerge (parseAutomergeSpans, parseAutomergeSpansText, Span (..), BlockMarker (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image (..), NoteId (..), BlockSpan (..), BlockType (..), TextSpan (..), Mark (..), Link (..), toJSONText, takeUntilNonEmbedBlockSpan, takeUntilNextSameBlockTypeSibling, isTopLevelBlock, isParent, isSiblingListItem) where
 
 import Data.Aeson (FromJSON (parseJSON), Object, ToJSON (toJSON), Value (Bool, Null, String), eitherDecode, eitherDecodeStrictText, encode, object, withObject, withScientific, withText, (.!=), (.:), (.:?), (.=))
 import qualified Data.Aeson.Key as K
@@ -51,6 +51,11 @@ instance FromJSON CodeBlockLanguage where
 
 newtype CodeBlock = CodeBlock (Maybe CodeBlockLanguage) deriving (Show, Eq)
 
+newtype RawBlockFormat = RawBlockFormat T.Text deriving (Show, Eq)
+
+instance FromJSON RawBlockFormat where
+  parseJSON = withText "RawBlockFormat" $ \format -> RawBlockFormat <$> parseNonEmpty "format" format
+
 data Image = Image { src :: T.Text, imageTitle :: Maybe T.Text, alt :: Maybe T.Text } deriving (Show, Eq)
 
 instance ToJSON Image where
@@ -74,6 +79,7 @@ data BlockType
   = ParagraphType
   | HeadingType
   | CodeBlockType
+  | RawBlockType
   | BlockQuoteType
   | OrderedListItemType
   | UnorderedListItemType
@@ -93,6 +99,7 @@ instance FromJSON BlockType where
     "paragraph" -> pure ParagraphType
     "heading" -> pure HeadingType
     "code-block" -> pure CodeBlockType
+    "__ext__raw_block" -> pure RawBlockType
     "blockquote" -> pure BlockQuoteType
     "ordered-list-item" -> pure OrderedListItemType
     "unordered-list-item" -> pure UnorderedListItemType
@@ -112,6 +119,7 @@ instance ToJSON BlockType where
     ParagraphType -> String "paragraph"
     HeadingType -> String "heading"
     CodeBlockType -> String "code-block"
+    RawBlockType -> String "__ext__raw_block"
     BlockQuoteType -> String "blockquote"
     OrderedListItemType -> String "ordered-list-item"
     UnorderedListItemType -> String "unordered-list-item"
@@ -128,6 +136,7 @@ data BlockMarker
   = ParagraphMarker
   | HeadingMarker Heading
   | CodeBlockMarker CodeBlock
+  | RawBlockMarker RawBlockFormat
   | BlockQuoteMarker
   | OrderedListItemMarker
   | UnorderedListItemMarker
@@ -150,6 +159,7 @@ blockType :: BlockSpan -> BlockType
 blockType (AutomergeBlock (ParagraphMarker) _ _) = ParagraphType
 blockType (AutomergeBlock (HeadingMarker _) _ _) = HeadingType
 blockType (AutomergeBlock (CodeBlockMarker _) _ _) = CodeBlockType
+blockType (AutomergeBlock (RawBlockMarker _) _ _) = RawBlockType
 blockType (AutomergeBlock (BlockQuoteMarker) _ _) = BlockQuoteType
 blockType (AutomergeBlock (OrderedListItemMarker) _ _) = OrderedListItemType
 blockType (AutomergeBlock (UnorderedListItemMarker) _ _) = UnorderedListItemType
@@ -193,6 +203,10 @@ parseBlock v = do
       case maybeLanguage of
         Nothing -> pure $ BlockSpan $ AutomergeBlock (CodeBlockMarker $ CodeBlock Nothing) parents embed
         Just language -> pure $ BlockSpan $ AutomergeBlock (CodeBlockMarker $ CodeBlock $ Just (CodeBlockLanguage language)) parents embed
+    RawBlockType -> do
+      attrs <- blockData .: "attrs"
+      format <- attrs .: "format"
+      pure $ BlockSpan $ AutomergeBlock (RawBlockMarker format) parents embed
     BlockQuoteType -> pure $ BlockSpan $ AutomergeBlock BlockQuoteMarker parents embed
     OrderedListItemType -> pure $ BlockSpan $ AutomergeBlock OrderedListItemMarker parents embed
     UnorderedListItemType -> pure $ BlockSpan $ AutomergeBlock UnorderedListItemMarker parents embed
@@ -279,6 +293,17 @@ instance ToJSON Span where
                 "attrs" .= case maybeCodeBlockLanguage of
                   Nothing -> toJSON (KM.empty :: KM.KeyMap T.Text)
                   Just (CodeBlockLanguage language) -> object ["language" .= language]
+              ]
+        ]
+    RawBlockMarker (RawBlockFormat format) ->
+      object
+        [ "type" .= T.pack "block",
+          "value"
+            .= object
+              [ "isEmbed" .= embed,
+                "parents" .= parents,
+                "type" .= T.pack "__ext__raw_block",
+                "attrs" .= object ["format" .= format]
               ]
         ]
     BlockQuoteMarker ->

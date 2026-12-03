@@ -2,7 +2,7 @@
 
 module PandocReader (toPandoc, readAutomerge) where
 
-import Automerge (BlockMarker (..), BlockSpan (..), CodeBlock (..), CodeBlockLanguage (..), Heading (..), HeadingLevel (..), Image(..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), isEmbed, isParent, parseAutomergeSpansText, takeUntilNextSameBlockTypeSibling, takeUntilNonEmbedBlockSpan)
+import Automerge (BlockMarker (..), BlockSpan (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image(..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), isEmbed, isParent, parseAutomergeSpansText, takeUntilNextSameBlockTypeSibling, takeUntilNonEmbedBlockSpan)
 import Control.Monad ((>=>))
 import Control.Monad.Except (throwError)
 import Data.Aeson (eitherDecodeStrictText)
@@ -18,6 +18,7 @@ import Text.Pandoc.Builder as Pandoc
   ( Attr,
     Block (..),
     Blocks,
+    Format (..),
     Inline (Note, Str),
     Inlines,
     ListNumberDelim (DefaultDelim),
@@ -37,6 +38,7 @@ import Text.Pandoc.Builder as Pandoc
     toList, image, emptyCaption, Caption,
   )
 import Text.Pandoc.Class (PandocMonad)
+import Text.Pandoc.Shared (stringify)
 import Text.Pandoc.Sources (ToSources, sourcesToText, toSources)
 import Utils.Sequence (firstValue)
 
@@ -130,6 +132,7 @@ buildBlockNode marker = case marker of
   Automerge.HeadingMarker (Heading (HeadingLevel level)) -> BlockNode $ PandocBlock $ Pandoc.Header level nullAttr []
   Automerge.CodeBlockMarker (Automerge.CodeBlock (Nothing)) -> BlockNode $ PandocBlock $ Pandoc.CodeBlock nullAttr T.empty
   Automerge.CodeBlockMarker (Automerge.CodeBlock (Just (CodeBlockLanguage language))) -> BlockNode $ PandocBlock $ Pandoc.CodeBlock ("", [language], []) T.empty
+  Automerge.RawBlockMarker (RawBlockFormat format) -> BlockNode $ PandocBlock $ Pandoc.RawBlock (Pandoc.Format format) T.empty
   Automerge.UnorderedListItemMarker -> BlockNode $ BulletListItem
   Automerge.OrderedListItemMarker -> BlockNode $ OrderedListItem
   Automerge.BlockQuoteMarker -> BlockNode $ PandocBlock $ Pandoc.BlockQuote []
@@ -249,6 +252,7 @@ treeNodeToPandocElement node childrenNodes = case node of
           Just (Str text) -> Right $ BlockElement $ Pandoc.CodeBlock attr text
           _ -> Left $ PandocParseError "Error in mapping: Could not extract code block text"
     ]
+  (BlockNode (PandocBlock (Pandoc.RawBlock format _))) -> [BlockElement . Pandoc.RawBlock format <$> concatChildrenText childrenNodes]
   (BlockNode (BulletListItem)) -> wrapInlinesToPlain . concatAdjacentInlines $ concat childrenNodes
   (BlockNode (OrderedListItem)) -> wrapInlinesToPlain . concatAdjacentInlines $ concat childrenNodes
   (BlockNode (PandocBlock (Pandoc.BulletList _))) -> [fmap (BlockElement . Pandoc.BulletList) (mapToChildBlocks childrenNodes)]
@@ -276,6 +280,9 @@ treeNodeToPandocElement node childrenNodes = case node of
       where
         concatInlines :: [Either PandocError Pandoc.Inlines] -> Either PandocError Pandoc.Inlines
         concatInlines eitherInlines = fmap mconcat $ sequenceA eitherInlines
+
+    concatChildrenText :: [[Either PandocError PandocElement]] -> Either PandocError T.Text
+    concatChildrenText = fmap (stringify . Pandoc.toList) . concatChildrenInlines
 
     collectChildrenAsBlocks :: [[Either PandocError PandocElement]] -> Either PandocError [Pandoc.Block]
     collectChildrenAsBlocks = traverseAssertingChildIsBlock . wrapInlinesToPlain . concatAdjacentInlines . concat

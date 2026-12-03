@@ -3,14 +3,14 @@
 module PandocReaderTest (tests) where
 
 import Automerge as A (BlockType (..), Mark (..))
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, rawBlockSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
 import qualified Data.Text as T
 import PandocReader (toPandoc)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (PandocError (PandocParseError))
-import Text.Pandoc.Builder as Pandoc (blockQuote, bulletList, caption, code, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, note, orderedList, para, plain, setTitle, simpleCaption, str, strong, toList)
+import Text.Pandoc.Builder as Pandoc (blockQuote, bulletList, caption, code, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, note, orderedList, para, plain, rawBlock, setTitle, simpleCaption, str, strong, toList)
 import Text.Pandoc.Class (runIO)
 
 tests :: IO TestTree
@@ -987,6 +987,53 @@ spec = do
       case result of
         Left err -> expectationFailure ("toPandoc failed: " <> show err)
         Right actual -> actual `shouldBe` Pandoc.doc expected
+  describe "Raw blocks" $ do
+    it "reads a raw block with its format and the text after it" $ do
+      let input =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpan "Before",
+              Automerge.rawBlockSpan [] "html",
+              Automerge.textSpan "<details>\n<summary>More</summary>\n</details>",
+              Automerge.paragraphSpan [],
+              Automerge.textSpan "After"
+            ]
+
+          expected =
+            Pandoc.para (Pandoc.str "Before")
+              <> Pandoc.rawBlock "html" "<details>\n<summary>More</summary>\n</details>"
+              <> Pandoc.para (Pandoc.str "After")
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left err -> expectationFailure ("toPandoc failed: " <> show err)
+        Right actual -> actual `shouldBe` Pandoc.doc expected
+
+    it "reads a raw block in a list item" $ do
+      let input =
+            [ Automerge.unorderedListItemSpan [],
+              Automerge.paragraphSpan [A.UnorderedListItemType],
+              Automerge.textSpan "Item",
+              Automerge.rawBlockSpan [A.UnorderedListItemType] "tex",
+              Automerge.textSpan "\\newpage"
+            ]
+
+          expected = Pandoc.bulletList [Pandoc.para (Pandoc.str "Item") <> Pandoc.rawBlock "tex" "\\newpage"]
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left err -> expectationFailure ("toPandoc failed: " <> show err)
+        Right actual -> actual `shouldBe` Pandoc.doc expected
+
+    it "reads a raw block without text as an empty raw block" $ do
+      let input = [Automerge.rawBlockSpan [] "html"]
+
+          expected = Pandoc.rawBlock "html" ""
+
+      result <- runIO $ toPandoc input
+      case result of
+        Left err -> expectationFailure ("toPandoc failed: " <> show err)
+        Right actual -> actual `shouldBe` Pandoc.doc expected
+
   describe "Metadata" $ do
     it "reads the metadata from the block at the start" $ do
       let input =

@@ -1,6 +1,6 @@
 module PandocWriter (writeAutomerge) where
 
-import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (..), CodeBlockLanguage (..), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), toJSONText)
+import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), toJSONText)
 import Control.Monad (zipWithM)
 import Control.Monad.State (State, get, modify, runState)
 import Control.Monad.Writer (WriterT, runWriterT, tell)
@@ -8,7 +8,7 @@ import Data.Maybe (isJust)
 import qualified Data.Text as T
 import Text.Pandoc (WriterOptions)
 import Text.Pandoc.Class (PandocMonad, report)
-import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Inline (..), Meta, Pandoc (Pandoc), QuoteType (..), isNullMeta)
+import Text.Pandoc.Definition as Pandoc (Attr, Block (..), Caption (..), Format (..), Inline (..), Meta, Pandoc (Pandoc), QuoteType (..), isNullMeta)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 import Text.Pandoc.Shared (stringify)
 import Utils.JSON (stringifyObject)
@@ -89,6 +89,11 @@ blockToAutomergeSpans parentBlockTypes block = case block of
   Pandoc.CodeBlock attr text ->
     return
       [ Automerge.BlockSpan $ AutomergeBlock (Automerge.CodeBlockMarker $ Automerge.CodeBlock $ codeBlockLanguageFromPandocAttr attr) parentBlockTypes False,
+        Automerge.TextSpan $ AutomergeText text []
+      ]
+  Pandoc.RawBlock (Pandoc.Format format) text ->
+    return
+      [ Automerge.BlockSpan $ AutomergeBlock (Automerge.RawBlockMarker $ Automerge.RawBlockFormat format) parentBlockTypes False,
         Automerge.TextSpan $ AutomergeText text []
       ]
   Pandoc.BulletList items ->
