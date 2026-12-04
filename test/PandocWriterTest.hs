@@ -1,16 +1,18 @@
+{-# LANGUAGE MultilineStrings #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module PandocWriterTest (tests) where
 
-import Automerge as A (BlockType (..), parseAutomergeSpansText)
+import Automerge as A (BlockType (..), Link (..), Mark (..), PandocAttributes (..), parseAutomergeSpansText)
 import qualified Automerge as Automerge (Span)
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, emphasisTextSpan, figureSpan, heading1Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, rawBlockSpan, shortCaptionSpan, strongTextSpan, textSpan, unorderedListItemSpan)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeBlockSpanWithPandocAttributes, emphasisTextSpan, figureSpan, figureSpanWithPandocAttributes, heading1Span, headingSpanWithPandocAttributes, horizontalRuleSpan, imageSpan, imageSpanWithPandocAttributes, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, rawBlockSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
+import Data.Aeson (Value, eitherDecodeStrictText)
 import PandocWriter (writeAutomerge)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (def)
-import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, LineBlock, OrderedList, Para, Plain), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, divWith, doc, doubleQuoted, emph, emptyCaption, figure, fromList, header, horizontalRule, image, lineBlock, link, math, note, orderedList, orderedListWith, para, plain, rawBlock, setTitle, simpleCaption, singleQuoted, str, strikeout, strong)
+import Text.Pandoc.Builder as Pandoc (Block (BulletList, Div, LineBlock, OrderedList, Para, Plain), Inline (Math, Str, Strikeout, Strong), ListNumberDelim (DefaultDelim), ListNumberStyle (DefaultStyle), MathType (InlineMath), Pandoc, blockQuote, bulletList, caption, code, codeBlockWith, codeWith, divWith, doc, doubleQuoted, emph, emptyCaption, figure, figureWith, fromList, header, headerWith, horizontalRule, image, imageWith, lineBlock, link, linkWith, math, note, orderedList, orderedListWith, para, plain, rawBlock, setTitle, simpleCaption, singleQuoted, str, strikeout, strong)
 import Text.Pandoc.Class (getLog, runPure)
 import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 
@@ -456,6 +458,106 @@ spec = do
             ]
 
       assertWritesSpans input expected
+
+  describe "Attributes" $ do
+    it "writes a heading's attributes" $ do
+      let input = Pandoc.doc $ Pandoc.headerWith ("setup", ["unnumbered"], [("lang", "en")]) 2 (Pandoc.str "Setup")
+
+          expected =
+            [ Automerge.headingSpanWithPandocAttributes [] 2 (A.PandocAttributes "setup" ["unnumbered"] [("lang", "en")]),
+              Automerge.textSpan "Setup"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a code block's first class as its language and the other attributes next to it" $ do
+      let input = Pandoc.doc $ Pandoc.codeBlockWith ("example", ["haskell", "numberLines"], [("startFrom", "10")]) "main = pure ()"
+
+          expected =
+            [ Automerge.codeBlockSpanWithPandocAttributes [] (Just "haskell") (A.PandocAttributes "example" ["numberLines"] [("startFrom", "10")]),
+              Automerge.textSpan "main = pure ()"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes the attributes of a code block without classes" $ do
+      let input = Pandoc.doc $ Pandoc.codeBlockWith ("example", [], []) "x"
+
+          expected =
+            [ Automerge.codeBlockSpanWithPandocAttributes [] Nothing (A.PandocAttributes "example" [] []),
+              Automerge.textSpan "x"
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a figure's attributes and its image's" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.figureWith
+                ("fig-cat", ["wide"], [])
+                Pandoc.emptyCaption
+                (Pandoc.plain $ Pandoc.imageWith ("", ["photo"], [("width", "50%")]) "cat.png" "" (Pandoc.str "A cat"))
+
+          expected =
+            [ Automerge.figureSpanWithPandocAttributes [] (A.PandocAttributes "fig-cat" ["wide"] []),
+              Automerge.imageSpanWithPandocAttributes [A.FigureType] "cat.png" Nothing (Just "A cat") (A.PandocAttributes "" ["photo"] [("width", "50%")])
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes an image's attributes" $ do
+      let input = Pandoc.doc $ Pandoc.para $ Pandoc.imageWith ("logo", [], [("height", "2em")]) "logo.png" "" mempty
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.imageSpanWithPandocAttributes [A.ParagraphType] "logo.png" Nothing Nothing (A.PandocAttributes "logo" [] [("height", "2em")])
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes a link's attributes in its mark" $ do
+      let input = Pandoc.doc $ Pandoc.para $ Pandoc.linkWith ("", ["external"], [("rel", "noopener")]) "https://example.com" "" (Pandoc.str "Example")
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpanWithMarks "Example" [A.LinkMark $ A.Link "https://example.com" "" (A.PandocAttributes "" ["external"] [("rel", "noopener")])]
+            ]
+
+      assertWritesSpans input expected
+
+    it "writes inline code's attributes in its mark" $ do
+      let input = Pandoc.doc $ Pandoc.para $ Pandoc.codeWith ("", ["haskell"], []) "main"
+
+          expected =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpanWithMarks "main" [A.Code (A.PandocAttributes "" ["haskell"] [])]
+            ]
+
+      assertWritesSpans input expected
+
+    it "leaves out empty attributes, and writes inline code's attributes as JSON in place of true" $ do
+      let input =
+            Pandoc.doc $
+              Pandoc.header 1 (Pandoc.str "A")
+                <> Pandoc.headerWith ("b", [], []) 1 (Pandoc.str "B")
+                <> Pandoc.para (Pandoc.code "x" <> Pandoc.codeWith ("", ["haskell"], []) "y")
+
+          expected =
+            """
+            [
+              {"type": "block", "value": {"isEmbed": false, "parents": [], "type": "heading", "attrs": {"level": 1}}},
+              {"type": "text", "value": "A"},
+              {"type": "block", "value": {"isEmbed": false, "parents": [], "type": "heading", "attrs": {"level": 1, "id": "b"}}},
+              {"type": "text", "value": "B"},
+              {"type": "block", "value": {"isEmbed": false, "parents": [], "type": "paragraph", "attrs": {}}},
+              {"type": "text", "value": "x", "marks": {"code": true}},
+              {"type": "text", "value": "y", "marks": {"code": "{\\"classes\\":[\\"haskell\\"]}"}}
+            ]
+            """
+
+      case runPure (writeAutomerge def input) of
+        Left err -> expectationFailure ("writeAutomerge failed: " <> show err)
+        Right jsonText -> (eitherDecodeStrictText jsonText :: Either String Value) `shouldBe` eitherDecodeStrictText expected
 
   describe "Metadata" $ do
     it "writes the metadata as a block before the document's blocks" $ do

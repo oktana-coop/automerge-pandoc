@@ -72,7 +72,8 @@ test-suite automerge-pandoc-test
       test
   ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Wmissing-home-modules -Wpartial-fields -Wredundant-constraints -threaded -rtsopts -with-rtsopts=-N
   build-depends:
-      automerge-pandoc
+      aeson >=2.2.3.0
+    , automerge-pandoc
     , base >=4.7 && <5
     , hspec >=2.11.10
     , pandoc >=3.5

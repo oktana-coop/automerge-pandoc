@@ -2,7 +2,7 @@
 
 module PandocReader (toPandoc, readAutomerge) where
 
-import Automerge (BlockMarker (..), BlockSpan (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image(..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), isEmbed, isParent, parseAutomergeSpansText, takeUntilNextSameBlockTypeSibling, takeUntilNonEmbedBlockSpan)
+import Automerge (BlockMarker (..), BlockSpan (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image(..), Link (..), Mark (..), NoteId (..), PandocAttributes (..), Span (..), TextSpan (..), isEmbed, isParent, parseAutomergeSpansText, takeUntilNextSameBlockTypeSibling, takeUntilNonEmbedBlockSpan)
 import Control.Monad ((>=>))
 import Control.Monad.Except (throwError)
 import Data.Aeson (eitherDecodeStrictText)
@@ -26,16 +26,15 @@ import Text.Pandoc.Builder as Pandoc
     Meta,
     Pandoc (..),
     caption,
-    code,
+    codeWith,
     emph,
     fromList,
-    link,
-    nullAttr,
+    linkWith,
     nullMeta,
     singleton,
     str,
     strong,
-    toList, image, emptyCaption, Caption,
+    toList, imageWith, emptyCaption, Caption,
   )
 import Text.Pandoc.Class (PandocMonad)
 import Text.Pandoc.Shared (stringify)
@@ -129,24 +128,29 @@ getChildBlockSeeds blockSpan = addChildBlocks
 buildBlockNode :: BlockMarker -> DocNode
 buildBlockNode marker = case marker of
   Automerge.ParagraphMarker -> BlockNode $ PandocBlock $ Pandoc.Para []
-  Automerge.HeadingMarker (Heading (HeadingLevel level)) -> BlockNode $ PandocBlock $ Pandoc.Header level nullAttr []
-  Automerge.CodeBlockMarker (Automerge.CodeBlock (Nothing)) -> BlockNode $ PandocBlock $ Pandoc.CodeBlock nullAttr T.empty
-  Automerge.CodeBlockMarker (Automerge.CodeBlock (Just (CodeBlockLanguage language))) -> BlockNode $ PandocBlock $ Pandoc.CodeBlock ("", [language], []) T.empty
+  Automerge.HeadingMarker (Heading (HeadingLevel level) pandocAttributes) -> BlockNode $ PandocBlock $ Pandoc.Header level (toPandocAttr pandocAttributes) []
+  Automerge.CodeBlockMarker (Automerge.CodeBlock maybeLanguage pandocAttributes) ->
+    BlockNode $ PandocBlock $ Pandoc.CodeBlock (toPandocAttr (pandocAttributes {classes = languageClass <> classes pandocAttributes})) T.empty
+    where
+      languageClass = [language | Just (CodeBlockLanguage language) <- [maybeLanguage]]
   Automerge.RawBlockMarker (RawBlockFormat format) -> BlockNode $ PandocBlock $ Pandoc.RawBlock (Pandoc.Format format) T.empty
   Automerge.UnorderedListItemMarker -> BlockNode $ BulletListItem
   Automerge.OrderedListItemMarker -> BlockNode $ OrderedListItem
   Automerge.BlockQuoteMarker -> BlockNode $ PandocBlock $ Pandoc.BlockQuote []
-  Automerge.ImageMarker (Automerge.Image imgSrc imgTitle imgAlt) -> InlineNode $ Pandoc.image imgSrc imgTitleText imgAltInlines
+  Automerge.ImageMarker (Automerge.Image imgSrc imgTitle imgAlt pandocAttributes) -> InlineNode $ Pandoc.imageWith (toPandocAttr pandocAttributes) imgSrc imgTitleText imgAltInlines
     where
       imgTitleText = fromMaybe T.empty imgTitle
       imgAltInlines = maybe mempty Pandoc.str imgAlt
-  Automerge.FigureMarker -> BlockNode $ PandocBlock $ Pandoc.Figure nullAttr emptyCaption []
+  Automerge.FigureMarker pandocAttributes -> BlockNode $ PandocBlock $ Pandoc.Figure (toPandocAttr pandocAttributes) emptyCaption []
   Automerge.CaptionMarker -> BlockNode $ PandocReader.Caption
   Automerge.ShortCaptionMarker -> BlockNode $ PandocReader.ShortCaption
   Automerge.HorizontalRuleMarker -> BlockNode $ PandocBlock $ Pandoc.HorizontalRule
   Automerge.NoteRefMarker (Automerge.NoteId noteId) -> BlockNode $ NoteRef (PandocReader.NoteId noteId)
   Automerge.NoteContentMarker (Automerge.NoteId noteId) -> BlockNode $ NoteContent (PandocReader.NoteId noteId)
   Automerge.MetaMarker _ -> BlockNode Metadata
+
+toPandocAttr :: Automerge.PandocAttributes -> Pandoc.Attr
+toPandocAttr pandocAttributes = (identifier pandocAttributes, classes pandocAttributes, keyValues pandocAttributes)
 
 convertTextSpan :: Automerge.TextSpan -> Pandoc.Inlines
 convertTextSpan = convertMarksToInlines <*> convertTextToInlines
@@ -161,8 +165,8 @@ markToInlines :: Automerge.Mark -> Pandoc.Inlines -> Pandoc.Inlines
 markToInlines mark = case mark of
   Automerge.Strong -> Pandoc.strong
   Automerge.Emphasis -> Pandoc.emph
-  Automerge.LinkMark automergeLink -> Pandoc.link (url automergeLink) (linkTitle automergeLink)
-  Automerge.Code -> Pandoc.code . concatStrInlines
+  Automerge.LinkMark automergeLink -> Pandoc.linkWith (toPandocAttr (linkPandocAttributes automergeLink)) (url automergeLink) (linkTitle automergeLink)
+  Automerge.Code pandocAttributes -> Pandoc.codeWith (toPandocAttr pandocAttributes) . concatStrInlines
     where
       concatStrInlines :: Inlines -> T.Text
       concatStrInlines inlines = T.concat [t | Pandoc.Str t <- Pandoc.toList inlines]

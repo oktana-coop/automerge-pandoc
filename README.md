@@ -25,6 +25,16 @@ A raw block, Pandoc's block of text in another format like HTML or LaTeX, is wri
 
 Automerge merges the text character by character, so concurrent changes to one raw block can combine into text that isn't valid in its format.
 
+### Attributes
+
+Pandoc's attributes are written as `id`, `classes` and `attributes`: a string, a list of strings, and a list of `[key, value]` pairs in Pandoc's order. Each is left out when it's empty, so the spans of content without attributes don't change.
+
+- Headings, code blocks, figures and images hold them in their block's attributes. A code block's first class is its `language`, so `classes` holds the ones after it.
+- A link holds them in its mark's JSON, next to `href` and `title`.
+- Inline code's mark is `true` when it has no attributes, and their JSON when it has.
+
+A mark's value is one string, so concurrent changes to a link's or inline code's attributes keep one side's. A string in a block's attributes is text to Automerge unless it's loaded as an immutable string, so concurrent changes to one id, class or value can combine their characters, as they can for a code block's language or an image's source.
+
 ### Metadata
 
 Automerge's rich text has no metadata, so the document's metadata is written as one `__ext__meta` block at the start of the spans, with Pandoc's JSON for it in its `meta` attribute.

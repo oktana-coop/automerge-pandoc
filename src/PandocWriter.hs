@@ -1,6 +1,6 @@
 module PandocWriter (writeAutomerge) where
 
-import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), Span (..), TextSpan (..), toJSONText)
+import Automerge (BlockMarker (..), BlockSpan (..), BlockType (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image (..), Link (..), Mark (..), NoteId (..), PandocAttributes (..), Span (..), TextSpan (..), toJSONText)
 import Control.Monad (zipWithM)
 import Control.Monad.State (State, get, modify, runState)
 import Control.Monad.Writer (WriterT, runWriterT, tell)
@@ -13,7 +13,7 @@ import Text.Pandoc.Logging (LogMessage (BlockNotRendered, InlineNotRendered))
 import Text.Pandoc.Shared (stringify)
 import Utils.JSON (stringifyObject)
 
-data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure | Caption | ShortCaption deriving (Show, Eq)
+data ContainerBlockType = BulletListItem | OrderedListItem | BlockQuote | Figure Pandoc.Attr | Caption | ShortCaption deriving (Show, Eq)
 
 data NoteData = NoteData
   { noteCounter :: Int,
@@ -31,7 +31,7 @@ toAutomergeBlockType :: ContainerBlockType -> BlockType
 toAutomergeBlockType BulletListItem = Automerge.UnorderedListItemType
 toAutomergeBlockType OrderedListItem = Automerge.OrderedListItemType
 toAutomergeBlockType PandocWriter.BlockQuote = Automerge.BlockQuoteType
-toAutomergeBlockType PandocWriter.Figure = Automerge.FigureType
+toAutomergeBlockType (PandocWriter.Figure _) = Automerge.FigureType
 toAutomergeBlockType PandocWriter.Caption = Automerge.CaptionType
 toAutomergeBlockType ShortCaption = Automerge.ShortCaptionType
 
@@ -82,13 +82,13 @@ blockToAutomergeSpans parentBlockTypes block = case block of
     inlineSpans <- inlinesToAutomergeSpans (parentBlockTypes <> [ParagraphType]) inlines
     let blockSpan = Automerge.BlockSpan $ AutomergeBlock ParagraphMarker parentBlockTypes False
     return (blockSpan : inlineSpans)
-  Pandoc.Header level _ inlines -> do
+  Pandoc.Header level attr inlines -> do
     inlineSpans <- inlinesToAutomergeSpans (parentBlockTypes <> [HeadingType]) inlines
-    let blockSpan = Automerge.BlockSpan $ AutomergeBlock (Automerge.HeadingMarker $ Heading $ HeadingLevel level) parentBlockTypes False
+    let blockSpan = Automerge.BlockSpan $ AutomergeBlock (Automerge.HeadingMarker $ Heading (HeadingLevel level) (fromPandocAttr attr)) parentBlockTypes False
     return (blockSpan : inlineSpans)
   Pandoc.CodeBlock attr text ->
     return
-      [ Automerge.BlockSpan $ AutomergeBlock (Automerge.CodeBlockMarker $ Automerge.CodeBlock $ codeBlockLanguageFromPandocAttr attr) parentBlockTypes False,
+      [ Automerge.BlockSpan $ AutomergeBlock (Automerge.CodeBlockMarker $ codeBlockFromPandocAttr attr) parentBlockTypes False,
         Automerge.TextSpan $ AutomergeText text []
       ]
   Pandoc.RawBlock (Pandoc.Format format) text ->
@@ -106,9 +106,10 @@ blockToAutomergeSpans parentBlockTypes block = case block of
   Pandoc.BlockQuote blocks ->
     containerBlockToAutomergeSpans parentBlockTypes PandocWriter.BlockQuote blocks
   Pandoc.HorizontalRule -> return [Automerge.BlockSpan $ AutomergeBlock HorizontalRuleMarker parentBlockTypes False]
-  Pandoc.Figure _ figCaption figBlocks -> do
-    let figureSpan = containerBlockToSpan parentBlockTypes PandocWriter.Figure
-        figureChildParents = parentBlockTypes <> [toAutomergeBlockType PandocWriter.Figure]
+  Pandoc.Figure attr figCaption figBlocks -> do
+    let figure = PandocWriter.Figure attr
+        figureSpan = containerBlockToSpan parentBlockTypes figure
+        figureChildParents = parentBlockTypes <> [toAutomergeBlockType figure]
     -- Emit figure blocks before the caption so embed blocks (e.g. ImageMarker) attach to the figure, not the caption.
     blockSpans <- blocksToAutomergeSpans figureChildParents figBlocks
     captionSpans <- captionToAutomergeSpans figureChildParents figCaption
@@ -131,11 +132,15 @@ shortCaptionToAutomergeSpans parents shortCaption = do
   inlineSpans <- inlinesToAutomergeSpans (parents <> [toAutomergeBlockType ShortCaption]) shortCaption
   return (shortCaptionSpan : inlineSpans)
 
-codeBlockLanguageFromPandocAttr :: Pandoc.Attr -> Maybe CodeBlockLanguage
-codeBlockLanguageFromPandocAttr (_, classes, _) = case classes of
-  [] -> Nothing
+fromPandocAttr :: Pandoc.Attr -> Automerge.PandocAttributes
+fromPandocAttr (attrIdentifier, attrClasses, attrKeyValues) =
+  PandocAttributes {identifier = attrIdentifier, classes = attrClasses, keyValues = attrKeyValues}
+
+codeBlockFromPandocAttr :: Pandoc.Attr -> Automerge.CodeBlock
+codeBlockFromPandocAttr attr@(attrIdentifier, attrClasses, attrKeyValues) = case attrClasses of
+  [] -> Automerge.CodeBlock Nothing (fromPandocAttr attr)
   -- Assuming language is the first class in Pandoc class attributes.
-  language : _ -> Just $ Automerge.CodeBlockLanguage language
+  language : otherClasses -> Automerge.CodeBlock (Just $ Automerge.CodeBlockLanguage language) (fromPandocAttr (attrIdentifier, otherClasses, attrKeyValues))
 
 containerBlockToAutomergeSpans :: [Automerge.BlockType] -> ContainerBlockType -> [Pandoc.Block] -> UnrepresentableWriter NotesState [Automerge.Span]
 containerBlockToAutomergeSpans parents itemType children = do
@@ -152,7 +157,7 @@ containerBlockToSpan parents containerType =
     containerBlockMarker BulletListItem = UnorderedListItemMarker
     containerBlockMarker OrderedListItem = OrderedListItemMarker
     containerBlockMarker PandocWriter.BlockQuote = BlockQuoteMarker
-    containerBlockMarker PandocWriter.Figure = FigureMarker
+    containerBlockMarker (PandocWriter.Figure attr) = FigureMarker (fromPandocAttr attr)
     containerBlockMarker PandocWriter.Caption = CaptionMarker
     containerBlockMarker ShortCaption = ShortCaptionMarker
 
@@ -196,11 +201,11 @@ inlineToAutomergeSpans parents inline = case inline of
   Pandoc.Emph inlines -> do
     wrappedSpans <- inlinesToAutomergeSpans parents inlines
     return $ addMark Automerge.Emphasis wrappedSpans
-  Pandoc.Link _ inlines (linkUrl, linkTtl) -> do
+  Pandoc.Link attr inlines (linkUrl, linkTtl) -> do
     wrappedSpans <- inlinesToAutomergeSpans parents inlines
-    return $ addMark (Automerge.LinkMark $ Automerge.Link {url = linkUrl, linkTitle = linkTtl}) wrappedSpans
-  Pandoc.Image _ altInlines (imgUrl, imgTtl) ->
-    return [Automerge.BlockSpan $ AutomergeBlock (ImageMarker $ buildAutomergeImage imgUrl imgTtl altInlines) parents True]
+    return $ addMark (Automerge.LinkMark $ Automerge.Link {url = linkUrl, linkTitle = linkTtl, linkPandocAttributes = fromPandocAttr attr}) wrappedSpans
+  Pandoc.Image attr altInlines (imgUrl, imgTtl) ->
+    return [Automerge.BlockSpan $ AutomergeBlock (ImageMarker $ buildAutomergeImage attr imgUrl imgTtl altInlines) parents True]
   -- The quotation marks are written as text.
   Pandoc.Quoted quoteType inlines -> do
     quotedSpans <- inlinesToAutomergeSpans parents inlines
@@ -210,7 +215,7 @@ inlineToAutomergeSpans parents inline = case inline of
   Pandoc.Space -> return [textSpan (T.pack " ")]
   Pandoc.SoftBreak -> return [textSpan (T.pack " ")]
   Pandoc.LineBreak -> return [textSpan (T.pack "\n")]
-  Pandoc.Code _ text -> return [Automerge.TextSpan $ AutomergeText text [Automerge.Code]]
+  Pandoc.Code attr text -> return [Automerge.TextSpan $ AutomergeText text [Automerge.Code (fromPandocAttr attr)]]
   _ -> unrepresentableInline inline
   where
     textSpan :: T.Text -> Automerge.Span
@@ -245,9 +250,9 @@ mergeSameMarkSpans = foldr mergeOrAppendAdjacent []
     joinSameMarkTextSpans textSpan1 textSpan2 = AutomergeText (value textSpan1 <> value textSpan2) (marks textSpan1)
 
 -- Alt text is plain text, so formatted alt text is flattened.
-buildAutomergeImage :: T.Text -> T.Text -> [Pandoc.Inline] -> Automerge.Image
-buildAutomergeImage imgUrl imgTtl altInlines =
-  Automerge.Image imgUrl (textToMaybe imgTtl) (textToMaybe (stringify altInlines))
+buildAutomergeImage :: Pandoc.Attr -> T.Text -> T.Text -> [Pandoc.Inline] -> Automerge.Image
+buildAutomergeImage attr imgUrl imgTtl altInlines =
+  Automerge.Image imgUrl (textToMaybe imgTtl) (textToMaybe (stringify altInlines)) (fromPandocAttr attr)
   where
     textToMaybe t = if T.null t then Nothing else Just t
 

@@ -1,12 +1,12 @@
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-module Automerge (parseAutomergeSpans, parseAutomergeSpansText, Span (..), BlockMarker (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image (..), NoteId (..), BlockSpan (..), BlockType (..), TextSpan (..), Mark (..), Link (..), toJSONText, takeUntilNonEmbedBlockSpan, takeUntilNextSameBlockTypeSibling, isTopLevelBlock, isParent, isSiblingListItem) where
+module Automerge (parseAutomergeSpans, parseAutomergeSpansText, Span (..), BlockMarker (..), CodeBlock (..), CodeBlockLanguage (..), RawBlockFormat (..), Heading (..), HeadingLevel (..), Image (..), NoteId (..), BlockSpan (..), BlockType (..), TextSpan (..), Mark (..), Link (..), PandocAttributes (..), emptyPandocAttributes, toJSONText, takeUntilNonEmbedBlockSpan, takeUntilNextSameBlockTypeSibling, isTopLevelBlock, isParent, isSiblingListItem) where
 
 import Data.Aeson (FromJSON (parseJSON), Object, ToJSON (toJSON), Value (Bool, Null, String), eitherDecode, eitherDecodeStrictText, encode, object, withObject, withScientific, withText, (.!=), (.:), (.:?), (.=))
 import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
-import Data.Aeson.Types (Parser)
+import Data.Aeson.Types (Pair, Parser)
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Lazy.Char8 as BSL8
 import Data.List (unsnoc)
@@ -14,23 +14,49 @@ import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8)
 import Utils.JSON (parseNonEmpty, parseStringifiedObject, stringifyObject)
 
+data PandocAttributes = PandocAttributes {identifier :: T.Text, classes :: [T.Text], keyValues :: [(T.Text, T.Text)]} deriving (Show, Eq)
+
+emptyPandocAttributes :: PandocAttributes
+emptyPandocAttributes = PandocAttributes T.empty [] []
+
+-- An empty field is left out.
+pandocAttributesPairs :: PandocAttributes -> [Pair]
+pandocAttributesPairs pandocAttributes =
+  ["id" .= identifier pandocAttributes | not (T.null (identifier pandocAttributes))]
+    <> ["classes" .= classes pandocAttributes | not (null (classes pandocAttributes))]
+    <> ["attributes" .= keyValues pandocAttributes | not (null (keyValues pandocAttributes))]
+
+parsePandocAttributes :: Object -> Parser PandocAttributes
+parsePandocAttributes v =
+  PandocAttributes
+    <$> v .:? "id" .!= T.empty
+    <*> v .:? "classes" .!= []
+    <*> v .:? "attributes" .!= []
+
+instance FromJSON PandocAttributes where
+  parseJSON = withObject "PandocAttributes" parsePandocAttributes
+
+instance ToJSON PandocAttributes where
+  toJSON = object . pandocAttributesPairs
+
 -- TODO: Make title optional
-data Link = Link {url :: T.Text, linkTitle :: T.Text} deriving (Show, Eq)
+data Link = Link {url :: T.Text, linkTitle :: T.Text, linkPandocAttributes :: PandocAttributes} deriving (Show, Eq)
 
 instance FromJSON Link where
   parseJSON = withObject "Link" $ \v -> do
     linkUrl <- v .: "href" >>= parseNonEmpty "href"
     title <- v .: "title"
-    pure Link {url = linkUrl, linkTitle = title}
+    pandocAttributes <- parsePandocAttributes v
+    pure Link {url = linkUrl, linkTitle = title, linkPandocAttributes = pandocAttributes}
 
 instance ToJSON Link where
-  toJSON link = object ["href" .= url link, "title" .= linkTitle link]
+  toJSON link = object (["href" .= url link, "title" .= linkTitle link] <> pandocAttributesPairs (linkPandocAttributes link))
 
 data Mark
   = Strong
   | Emphasis
   | LinkMark Link
-  | Code
+  | Code PandocAttributes
   deriving (Show, Eq)
 
 newtype HeadingLevel = HeadingLevel Int deriving (Show, Eq)
@@ -42,31 +68,33 @@ instance FromJSON HeadingLevel where
       then pure $ HeadingLevel level
       else fail "Invalid heading level"
 
-newtype Heading = Heading HeadingLevel deriving (Show, Eq)
+data Heading = Heading HeadingLevel PandocAttributes deriving (Show, Eq)
 
 newtype CodeBlockLanguage = CodeBlockLanguage T.Text deriving (Show, Eq)
 
 instance FromJSON CodeBlockLanguage where
   parseJSON = withText "CodeBlockLanguage" $ \language -> pure $ CodeBlockLanguage language
 
-newtype CodeBlock = CodeBlock (Maybe CodeBlockLanguage) deriving (Show, Eq)
+-- The language is Pandoc's first class, so the Pandoc attributes hold the classes after it.
+data CodeBlock = CodeBlock (Maybe CodeBlockLanguage) PandocAttributes deriving (Show, Eq)
 
 newtype RawBlockFormat = RawBlockFormat T.Text deriving (Show, Eq)
 
 instance FromJSON RawBlockFormat where
   parseJSON = withText "RawBlockFormat" $ \format -> RawBlockFormat <$> parseNonEmpty "format" format
 
-data Image = Image { src :: T.Text, imageTitle :: Maybe T.Text, alt :: Maybe T.Text } deriving (Show, Eq)
+data Image = Image { src :: T.Text, imageTitle :: Maybe T.Text, alt :: Maybe T.Text, imagePandocAttributes :: PandocAttributes } deriving (Show, Eq)
 
 instance ToJSON Image where
-  toJSON image = object ["src" .= src image, "title" .= imageTitle image, "alt" .= alt image]
+  toJSON image = object (["src" .= src image, "title" .= imageTitle image, "alt" .= alt image] <> pandocAttributesPairs (imagePandocAttributes image))
 
 instance FromJSON Image where
   parseJSON = withObject "Image" $ \v -> do
     imageSrc <- v .: "src" >>= parseNonEmpty "src"
     title <- v .:? "title"
     imageAlt <- v .:? "alt"
-    pure Image { src = imageSrc, imageTitle = title, alt = imageAlt }
+    pandocAttributes <- parsePandocAttributes v
+    pure Image { src = imageSrc, imageTitle = title, alt = imageAlt, imagePandocAttributes = pandocAttributes }
 
 newtype NoteId = NoteId T.Text deriving (Show, Eq)
 
@@ -141,7 +169,7 @@ data BlockMarker
   | OrderedListItemMarker
   | UnorderedListItemMarker
   | ImageMarker Image
-  | FigureMarker
+  | FigureMarker PandocAttributes
   | CaptionMarker
   | ShortCaptionMarker
   | HorizontalRuleMarker
@@ -164,7 +192,7 @@ blockType (AutomergeBlock (BlockQuoteMarker) _ _) = BlockQuoteType
 blockType (AutomergeBlock (OrderedListItemMarker) _ _) = OrderedListItemType
 blockType (AutomergeBlock (UnorderedListItemMarker) _ _) = UnorderedListItemType
 blockType (AutomergeBlock (ImageMarker _) _ _) = ImageType
-blockType (AutomergeBlock (FigureMarker) _ _) = FigureType
+blockType (AutomergeBlock (FigureMarker _) _ _) = FigureType
 blockType (AutomergeBlock (CaptionMarker) _ _) = CaptionType
 blockType (AutomergeBlock (ShortCaptionMarker) _ _) = ShortCaptionType
 blockType (AutomergeBlock (HorizontalRuleMarker) _ _) = HorizontalRuleType
@@ -196,13 +224,13 @@ parseBlock v = do
     HeadingType -> do
       attrs <- blockData .: "attrs"
       level <- attrs .: "level"
-      pure $ BlockSpan $ AutomergeBlock (HeadingMarker $ Heading $ HeadingLevel level) parents embed
+      pandocAttributes <- parsePandocAttributes attrs
+      pure $ BlockSpan $ AutomergeBlock (HeadingMarker $ Heading (HeadingLevel level) pandocAttributes) parents embed
     CodeBlockType -> do
       attrs <- blockData .: "attrs"
       maybeLanguage <- attrs .:? "language"
-      case maybeLanguage of
-        Nothing -> pure $ BlockSpan $ AutomergeBlock (CodeBlockMarker $ CodeBlock Nothing) parents embed
-        Just language -> pure $ BlockSpan $ AutomergeBlock (CodeBlockMarker $ CodeBlock $ Just (CodeBlockLanguage language)) parents embed
+      pandocAttributes <- parsePandocAttributes attrs
+      pure $ BlockSpan $ AutomergeBlock (CodeBlockMarker $ CodeBlock maybeLanguage pandocAttributes) parents embed
     RawBlockType -> do
       attrs <- blockData .: "attrs"
       format <- attrs .: "format"
@@ -213,7 +241,10 @@ parseBlock v = do
     ImageType -> do
       img <- blockData .: "attrs"
       pure $ BlockSpan $ AutomergeBlock (ImageMarker img) parents embed
-    FigureType -> pure $ BlockSpan $ AutomergeBlock FigureMarker parents embed
+    FigureType -> do
+      attrs <- blockData .: "attrs"
+      pandocAttributes <- parsePandocAttributes attrs
+      pure $ BlockSpan $ AutomergeBlock (FigureMarker pandocAttributes) parents embed
     CaptionType -> pure $ BlockSpan $ AutomergeBlock CaptionMarker parents embed
     ShortCaptionType -> pure $ BlockSpan $ AutomergeBlock ShortCaptionMarker parents embed
     HorizontalRuleType -> pure $ BlockSpan $ AutomergeBlock HorizontalRuleMarker parents embed
@@ -244,11 +275,12 @@ parseMarks = mapM parseMark . filterNonNull . KM.toList
 
 parseMark :: (K.Key, Value) -> Parser Mark
 parseMark (k, String txt)
-  | K.toText k == "link" = parseStringifiedObject txt >>= (pure . LinkMark)
+  | K.toText k == "link" = LinkMark <$> parseStringifiedObject txt
+  | K.toText k == "code" = Code <$> parseStringifiedObject txt
 parseMark (k, Bool True) = case K.toText k of
   "strong" -> pure Strong
   "em" -> pure Emphasis
-  "code" -> pure Code
+  "code" -> pure $ Code emptyPandocAttributes
   _ -> fail $ "Unexpected mark with boolean value: " ++ T.unpack (K.toText k)
 parseMark _ = fail "Invalid format in marks"
 
@@ -271,7 +303,7 @@ instance ToJSON Span where
                 "attrs" .= toJSON (KM.empty :: KM.KeyMap T.Text)
               ]
         ]
-    HeadingMarker (Heading (HeadingLevel level)) ->
+    HeadingMarker (Heading (HeadingLevel level) pandocAttributes) ->
       object
         [ "type" .= T.pack "block",
           "value"
@@ -279,10 +311,10 @@ instance ToJSON Span where
               [ "isEmbed" .= embed,
                 "parents" .= parents,
                 "type" .= T.pack "heading",
-                "attrs" .= object ["level" .= level]
+                "attrs" .= object (["level" .= level] <> pandocAttributesPairs pandocAttributes)
               ]
         ]
-    CodeBlockMarker (CodeBlock (maybeCodeBlockLanguage)) ->
+    CodeBlockMarker (CodeBlock maybeCodeBlockLanguage pandocAttributes) ->
       object
         [ "type" .= T.pack "block",
           "value"
@@ -290,9 +322,7 @@ instance ToJSON Span where
               [ "isEmbed" .= embed,
                 "parents" .= parents,
                 "type" .= T.pack "code-block",
-                "attrs" .= case maybeCodeBlockLanguage of
-                  Nothing -> toJSON (KM.empty :: KM.KeyMap T.Text)
-                  Just (CodeBlockLanguage language) -> object ["language" .= language]
+                "attrs" .= object (["language" .= language | Just (CodeBlockLanguage language) <- [maybeCodeBlockLanguage]] <> pandocAttributesPairs pandocAttributes)
               ]
         ]
     RawBlockMarker (RawBlockFormat format) ->
@@ -350,7 +380,7 @@ instance ToJSON Span where
                 "attrs" .= toJSON image
               ]
         ]
-    FigureMarker ->
+    FigureMarker pandocAttributes ->
       object
         [ "type" .= T.pack "block",
           "value"
@@ -358,7 +388,7 @@ instance ToJSON Span where
               [ "isEmbed" .= embed,
                 "parents" .= parents,
                 "type" .= T.pack "__ext__figure",
-                "attrs" .= (KM.empty :: KM.KeyMap T.Text)
+                "attrs" .= object (pandocAttributesPairs pandocAttributes)
               ]
         ]
     CaptionMarker ->
@@ -438,7 +468,9 @@ instance ToJSON Span where
         Strong -> (K.fromText "strong", Bool True)
         Emphasis -> (K.fromText "em", Bool True)
         LinkMark link -> (K.fromText "link", String $ stringifyObject link)
-        Code -> (K.fromText "code", Bool True)
+        Code pandocAttributes
+          | pandocAttributes == emptyPandocAttributes -> (K.fromText "code", Bool True)
+          | otherwise -> (K.fromText "code", String $ stringifyObject pandocAttributes)
 
 toJSONText :: [Span] -> T.Text
 toJSONText = decodeUtf8 . BSL8.toStrict . encode

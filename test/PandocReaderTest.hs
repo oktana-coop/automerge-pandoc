@@ -2,15 +2,15 @@
 
 module PandocReaderTest (tests) where
 
-import Automerge as A (BlockType (..), Mark (..))
-import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeTextSpan, emphasisTextSpan, figureSpan, heading1Span, heading2Span, heading4Span, horizontalRuleSpan, imageSpan, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, rawBlockSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
+import Automerge as A (BlockType (..), Link (..), Mark (..), PandocAttributes (..), Span)
+import AutomergeTestUtils as Automerge (blockQuoteSpan, captionSpan, codeBlockSpanWithPandocAttributes, codeTextSpan, emphasisTextSpan, figureSpan, figureSpanWithPandocAttributes, heading1Span, heading2Span, heading4Span, headingSpanWithPandocAttributes, horizontalRuleSpan, imageSpan, imageSpanWithPandocAttributes, linkTextSpan, metaSpan, noteContentSpan, noteRefSpan, orderedListItemSpan, paragraphSpan, rawBlockSpan, shortCaptionSpan, strongTextSpan, textSpan, textSpanWithMarks, unorderedListItemSpan)
 import qualified Data.Text as T
 import PandocReader (toPandoc)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hspec (testSpec)
 import Text.Pandoc (PandocError (PandocParseError))
-import Text.Pandoc.Builder as Pandoc (blockQuote, bulletList, caption, code, doc, emph, emptyCaption, figure, fromList, header, horizontalRule, image, link, note, orderedList, para, plain, rawBlock, setTitle, simpleCaption, str, strong, toList)
+import Text.Pandoc.Builder as Pandoc (Pandoc, blockQuote, bulletList, caption, code, codeBlockWith, codeWith, doc, emph, emptyCaption, figure, figureWith, fromList, header, headerWith, horizontalRule, image, imageWith, link, linkWith, note, orderedList, para, plain, rawBlock, setTitle, simpleCaption, str, strong, toList)
 import Text.Pandoc.Class (runIO)
 
 tests :: IO TestTree
@@ -1034,6 +1034,68 @@ spec = do
         Left err -> expectationFailure ("toPandoc failed: " <> show err)
         Right actual -> actual `shouldBe` Pandoc.doc expected
 
+  describe "Attributes" $ do
+    it "reads a heading's attributes" $ do
+      let input =
+            [ Automerge.headingSpanWithPandocAttributes [] 2 (A.PandocAttributes "setup" ["unnumbered"] [("lang", "en")]),
+              Automerge.textSpan "Setup"
+            ]
+
+      assertReads input $ Pandoc.doc $ Pandoc.headerWith ("setup", ["unnumbered"], [("lang", "en")]) 2 (Pandoc.str "Setup")
+
+    it "reads a code block's language as its first class, before the other classes" $ do
+      let input =
+            [ Automerge.codeBlockSpanWithPandocAttributes [] (Just "haskell") (A.PandocAttributes "example" ["numberLines"] [("startFrom", "10")]),
+              Automerge.textSpan "main = pure ()"
+            ]
+
+      assertReads input $ Pandoc.doc $ Pandoc.codeBlockWith ("example", ["haskell", "numberLines"], [("startFrom", "10")]) "main = pure ()"
+
+    it "reads the attributes of a code block without a language" $ do
+      let input =
+            [ Automerge.codeBlockSpanWithPandocAttributes [] Nothing (A.PandocAttributes "example" [] []),
+              Automerge.textSpan "x"
+            ]
+
+      assertReads input $ Pandoc.doc $ Pandoc.codeBlockWith ("example", [], []) "x"
+
+    it "reads a figure's attributes and its image's" $ do
+      let input =
+            [ Automerge.figureSpanWithPandocAttributes [] (A.PandocAttributes "fig-cat" ["wide"] []),
+              Automerge.imageSpanWithPandocAttributes [A.FigureType] "cat.png" Nothing (Just "A cat") (A.PandocAttributes "" ["photo"] [("width", "50%")])
+            ]
+
+      assertReads input $
+        Pandoc.doc $
+          Pandoc.figureWith
+            ("fig-cat", ["wide"], [])
+            Pandoc.emptyCaption
+            (Pandoc.plain $ Pandoc.imageWith ("", ["photo"], [("width", "50%")]) "cat.png" "" (Pandoc.str "A cat"))
+
+    it "reads an image's attributes" $ do
+      let input =
+            [ Automerge.paragraphSpan [],
+              Automerge.imageSpanWithPandocAttributes [A.ParagraphType] "logo.png" Nothing Nothing (A.PandocAttributes "logo" [] [("height", "2em")])
+            ]
+
+      assertReads input $ Pandoc.doc $ Pandoc.para $ Pandoc.imageWith ("logo", [], [("height", "2em")]) "logo.png" "" mempty
+
+    it "reads a link's attributes from its mark" $ do
+      let input =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpanWithMarks "Example" [A.LinkMark $ A.Link "https://example.com" "" (A.PandocAttributes "" ["external"] [("rel", "noopener")])]
+            ]
+
+      assertReads input $ Pandoc.doc $ Pandoc.para $ Pandoc.linkWith ("", ["external"], [("rel", "noopener")]) "https://example.com" "" (Pandoc.str "Example")
+
+    it "reads inline code's attributes from its mark" $ do
+      let input =
+            [ Automerge.paragraphSpan [],
+              Automerge.textSpanWithMarks "main" [A.Code (A.PandocAttributes "" ["haskell"] [])]
+            ]
+
+      assertReads input $ Pandoc.doc $ Pandoc.para $ Pandoc.codeWith ("", ["haskell"], []) "main"
+
   describe "Metadata" $ do
     it "reads the metadata from the block at the start" $ do
       let input =
@@ -1082,3 +1144,10 @@ spec = do
         Left (PandocParseError message) -> message `shouldBe` "Error in mapping: found orphan caption node"
         Left err -> expectationFailure ("Expected a parse error, got: " <> show err)
         Right actual -> expectationFailure ("Expected a parse error, got: " <> show actual)
+
+assertReads :: [A.Span] -> Pandoc.Pandoc -> IO ()
+assertReads input expected = do
+  result <- runIO $ toPandoc input
+  case result of
+    Left err -> expectationFailure ("toPandoc failed: " <> show err)
+    Right actual -> actual `shouldBe` expected
